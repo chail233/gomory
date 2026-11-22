@@ -21,7 +21,4 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Println("Database initialized successfully")
-	if err := sqlite.StoreInstance.InsertEdge(ctx, 1, 2, "test", 123456789, 1); err != nil {
-		log.Fatal(err)
-	}
 }

@@ -3,6 +3,8 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
+	"gomory/internal/graph"
 )
 
 type store struct {
@@ -28,9 +30,9 @@ func (s *store) Init(ctx context.Context, db *sql.DB) error {
 		CREATE TABLE IF NOT EXISTS node (
 			id INTEGER PRIMARY KEY,
 			entity TEXT NOT NULL,
-			alias TEXT NOT NULL,
-			outgoing_edge_ids TEXT NOT NULL,
-			incoming_edge_ids TEXT NOT NULL
+			alias TEXT DEFAULT '[]',
+			outgoing_edge_ids TEXT DEFAULT '[]',
+			incoming_edge_ids TEXT DEFAULT '[]'
 		)
 	`
 
@@ -53,29 +55,232 @@ func (s *store) Init(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func (s *store) InsertEdge(ctx context.Context, fromID int, toID int, relation string, updateAt int64, sourceMessageID int) error {
+func (s *store) InsertEdge(ctx context.Context, fromID int, toID int, relation string, updateAt int64, sourceMessageID int) (int, error) {
 	const insertEdge = `
 		INSERT INTO edge (from_id, to_id, relation, update_at, source_message_id) 
 		VALUES (?, ?, ?, ?, ?)
 	`
-	_, err := s.db.ExecContext(ctx, insertEdge, fromID, toID, relation, updateAt, sourceMessageID)
-	return err
+	result, err := s.db.ExecContext(ctx, insertEdge, fromID, toID, relation, updateAt, sourceMessageID)
+	if err != nil {
+		return 0, err
+	}
+	edgeID, err := result.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	err = s.InsertNodeOutgoingEdge(ctx, fromID, int(edgeID))
+	if err != nil {
+		return 0, err
+	}
+	err = s.InsertNodeIncomingEdge(ctx, toID, int(edgeID))
+	if err != nil {
+		return 0, err
+	}
+	return int(edgeID), nil
 }
 
-func (s *store) InsertNode(ctx context.Context, entity string, alias string, outgoingEdgeIDs string, incomingEdgeIDs string) error {
+func (s *store) InsertNode(ctx context.Context, entity string) (int, error) {
 	const insertNode = `
-		INSERT INTO node (entity, alias, outgoing_edge_ids, incoming_edge_ids) 
-		VALUES (?, ?, ?, ?)
+		INSERT INTO node (entity) 
+		VALUES (?)
 	`
-	_, err := s.db.ExecContext(ctx, insertNode, entity, alias, outgoingEdgeIDs, incomingEdgeIDs)
-	return err
+	result, err := s.db.ExecContext(ctx, insertNode, entity)
+	if err != nil {
+		return 0, err
+	}
+	nodeID, err := result.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return int(nodeID), nil
 }
 
-func (s *store) InsertSourceMessage(ctx context.Context, message string) error {
+func (s *store) InsertSourceMessage(ctx context.Context, message string) (int, error) {
 	const insertSourceMessage = `
 		INSERT INTO source_message (message) 
 		VALUES (?)
 	`
-	_, err := s.db.ExecContext(ctx, insertSourceMessage, message)
-	return err
+	result, err := s.db.ExecContext(ctx, insertSourceMessage, message)
+	if err != nil {
+		return 0, err
+	}
+	sourceMessageID, err := result.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return int(sourceMessageID), nil
+}
+
+func (s *store) QueryNodeOutgoingEdges(ctx context.Context, nodeID int) ([]int, error) {
+	const queryNodeOutgoingEdges = `
+		SELECT outgoing_edge_ids 
+		FROM node 
+		WHERE id = ?
+	`
+	var rawOutgoingEdgeIDs string
+	var outgoingEdgeIDs []int
+	err := s.db.QueryRowContext(ctx, queryNodeOutgoingEdges, nodeID).Scan(&rawOutgoingEdgeIDs)
+	if err != nil {
+		return nil, err
+	}
+	err = json.Unmarshal([]byte(rawOutgoingEdgeIDs), &outgoingEdgeIDs)
+	if err != nil {
+		return nil, err
+	}
+	return outgoingEdgeIDs, nil
+}
+
+func (s *store) InsertNodeAlias(ctx context.Context, nodeID int, alias string) error {
+	const queryNodeAlias = `
+		SELECT alias 
+		FROM node 
+		WHERE id = ?
+	`
+	const insertNodeAlias = `
+		UPDATE node 
+		SET alias = ? 
+		WHERE id = ?
+	`
+	var rawAlias string
+	err := s.db.QueryRowContext(ctx, queryNodeAlias, nodeID).Scan(&rawAlias)
+	if err != nil {
+		return err
+	}
+	var oldAlias []string
+	err = json.Unmarshal([]byte(rawAlias), &oldAlias)
+	if err != nil {
+		return err
+	}
+	newAlias, err := json.Marshal(append(oldAlias, alias))
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, insertNodeAlias, newAlias, nodeID)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *store) InsertNodeOutgoingEdge(ctx context.Context, nodeID int, edgeID int) error {
+	const queryNodeOutgoingEdges = `
+		SELECT outgoing_edge_ids 
+		FROM node 
+		WHERE id = ?
+	`
+	const insertNodeOutgoingEdge = `
+		UPDATE node 
+		SET outgoing_edge_ids = ? 
+		WHERE id = ?
+	`
+	var rawOutgoingEdgeIDs string
+	err := s.db.QueryRowContext(ctx, queryNodeOutgoingEdges, nodeID).Scan(&rawOutgoingEdgeIDs)
+	if err != nil {
+		return err
+	}
+	var outgoingEdgeIDs []int
+	err = json.Unmarshal([]byte(rawOutgoingEdgeIDs), &outgoingEdgeIDs)
+	if err != nil {
+		return err
+	}
+	outgoingEdgeIDs = append(outgoingEdgeIDs, edgeID)
+	newOutgoingEdgeIDs, err := json.Marshal(outgoingEdgeIDs)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, insertNodeOutgoingEdge, newOutgoingEdgeIDs, nodeID)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *store) InsertNodeIncomingEdge(ctx context.Context, nodeID int, edgeID int) error {
+	const queryNodeIncomingEdges = `
+		SELECT incoming_edge_ids 
+		FROM node 
+		WHERE id = ?
+	`
+	const insertNodeIncomingEdge = `
+		UPDATE node 
+		SET incoming_edge_ids = ? 
+		WHERE id = ?
+	`
+	var rawIncomingEdgeIDs string
+	err := s.db.QueryRowContext(ctx, queryNodeIncomingEdges, nodeID).Scan(&rawIncomingEdgeIDs)
+	if err != nil {
+		return err
+	}
+	var incomingEdgeIDs []int
+	err = json.Unmarshal([]byte(rawIncomingEdgeIDs), &incomingEdgeIDs)
+	if err != nil {
+		return err
+	}
+	incomingEdgeIDs = append(incomingEdgeIDs, edgeID)
+	newIncomingEdgeIDs, err := json.Marshal(incomingEdgeIDs)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, insertNodeIncomingEdge, newIncomingEdgeIDs, nodeID)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *store) QueryNode(ctx context.Context, nodeID int) (graph.Node, error) {
+	const queryNode = `
+		SELECT id, entity, alias, outgoing_edge_ids, incoming_edge_ids 
+		FROM node 
+		WHERE id = ?
+	`
+	var node graph.Node
+	var rawAlias string
+	var rawOutgoingEdgeIDs string
+	var rawIncomingEdgeIDs string
+	err := s.db.QueryRowContext(ctx, queryNode, nodeID).Scan(&node.ID, &node.Entity, &rawAlias, &rawOutgoingEdgeIDs, &rawIncomingEdgeIDs)
+	if err != nil {
+		return graph.Node{}, err
+	}
+	err = json.Unmarshal([]byte(rawAlias), &node.Alias)
+	if err != nil {
+		return graph.Node{}, err
+	}
+	err = json.Unmarshal([]byte(rawOutgoingEdgeIDs), &node.OutgoingEdgeIDs)
+	if err != nil {
+		return graph.Node{}, err
+	}
+	err = json.Unmarshal([]byte(rawIncomingEdgeIDs), &node.IncomingEdgeIDs)
+	if err != nil {
+		return graph.Node{}, err
+	}
+	return node, nil
+}
+
+func (s *store) QueryEdge(ctx context.Context, edgeID int) (graph.Edge, error) {
+	const queryEdge = `
+		SELECT id, from_id, to_id, relation, update_at, source_message_id 
+		FROM edge 
+		WHERE id = ?
+	`
+	var edge graph.Edge
+	err := s.db.QueryRowContext(ctx, queryEdge, edgeID).Scan(&edge.ID, &edge.From, &edge.To, &edge.Relation, &edge.UpdateAt, &edge.SourceMessageID)
+	if err != nil {
+		return graph.Edge{}, err
+	}
+	return edge, nil
+}
+
+func (s *store) QueryNodeEdgesByRelation(ctx context.Context, nodeID int, relation string) ([]int, error) {
+	const queryNodeEdgesByRelation = `
+		SELECT id
+		FROM edge 
+		WHERE from_id = ? AND relation = ?
+	`
+	var edges []int
+	err := s.db.QueryRowContext(ctx, queryNodeEdgesByRelation, nodeID, relation).Scan(&edges)
+	if err != nil {
+		return nil, err
+	}
+	return edges, nil
 }
