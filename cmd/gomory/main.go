@@ -10,7 +10,7 @@ import (
 )
 
 func main() {
-	db, err := sql.Open("sqlite", "gomory.db")
+	db, err := sql.Open("sqlite", "file:gomory.db?_pragma=foreign_keys(1)")
 	if err != nil {
 		log.Fatal(err)
 	}
