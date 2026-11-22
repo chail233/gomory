@@ -278,8 +278,20 @@ func (s *store) QueryNodeEdgesByRelation(ctx context.Context, nodeID int, relati
 		WHERE from_id = ? AND relation = ?
 	`
 	var edges []int
-	err := s.db.QueryRowContext(ctx, queryNodeEdgesByRelation, nodeID, relation).Scan(&edges)
+	rows, err := s.db.QueryContext(ctx, queryNodeEdgesByRelation, nodeID, relation)
 	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var edgeID int
+		err := rows.Scan(&edgeID)
+		if err != nil {
+			return nil, err
+		}
+		edges = append(edges, edgeID)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return edges, nil

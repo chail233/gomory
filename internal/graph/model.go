@@ -16,3 +16,5 @@ type Edge struct {
 	UpdateAt        int64
 	SourceMessageID int
 }
+
+type SourceMessage string
