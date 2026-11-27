@@ -3,8 +3,9 @@ package main
 import (
 	"context"
 	"database/sql"
-	"gomory/internal/storage/sqlite"
 	"log"
+
+	"gomory/internal/storage/sqlite"
 
 	_ "modernc.org/sqlite"
 )
