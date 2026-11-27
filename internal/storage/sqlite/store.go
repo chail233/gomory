@@ -118,6 +118,13 @@ func (s *store) InsertSourceMessage(ctx context.Context, message string) (int, e
 	return int(sourceMessageID), nil
 }
 
+func (s *store) QuerySourceMessage(ctx context.Context, sourceMessageID int) (string, error) {
+	const query = `SELECT message FROM source_message WHERE id = ?`
+	var message string
+	err := s.db.QueryRowContext(ctx, query, sourceMessageID).Scan(&message)
+	return message, err
+}
+
 func (s *store) QueryNodeOutgoingEdges(ctx context.Context, nodeID int) ([]int, error) {
 	const query = `SELECT id FROM edge WHERE from_id = ? ORDER BY id`
 	return queryValues[int](ctx, s.db, query, nodeID)
