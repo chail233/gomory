@@ -70,7 +70,7 @@ func (s *store) Init(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func (s *store) InsertEdge(ctx context.Context, fromID int, toID int, relation string, updateAt int64, sourceMessageID int) (int, error) {
+func (s *store) InsertEdge(ctx context.Context, fromID int, toID int, relation graph.Relation, updateAt int64, sourceMessageID int) (int, error) {
 	const insertEdge = `
 		INSERT INTO edge (from_id, to_id, relation, update_at, source_message_id)
 		VALUES (?, ?, ?, ?, ?)
@@ -86,7 +86,14 @@ func (s *store) InsertEdge(ctx context.Context, fromID int, toID int, relation s
 	return int(edgeID), nil
 }
 
-func (s *store) InsertNode(ctx context.Context, entity string) (int, error) {
+func (s *store) ExistEdge(ctx context.Context, fromID int, toID int, relation graph.Relation) (bool, error) {
+	const query = `SELECT EXISTS(SELECT 1 FROM edge WHERE from_id = ? AND to_id = ? AND relation = ?)`
+	var exists bool
+	err := s.db.QueryRowContext(ctx, query, fromID, toID, relation).Scan(&exists)
+	return exists, err
+}
+
+func (s *store) InsertNode(ctx context.Context, entity graph.Entity) (int, error) {
 	const insertNode = `
 		INSERT INTO node (entity)
 		VALUES (?)
@@ -170,6 +177,20 @@ func (s *store) QueryNode(ctx context.Context, nodeID int) (graph.Node, error) {
 	return node, nil
 }
 
+func (s *store) QueryNodeByEntity(ctx context.Context, entity graph.Entity) (graph.Node, error) {
+	const queryNode = `SELECT id FROM node WHERE entity = ?`
+	var id int
+	err := s.db.QueryRowContext(ctx, queryNode, entity).Scan(&id)
+	if err != nil {
+		return graph.Node{}, err
+	}
+	node, err := s.QueryNode(ctx, id)
+	if err != nil {
+		return graph.Node{}, err
+	}
+	return node, nil
+}
+
 func (s *store) QueryEdge(ctx context.Context, edgeID int) (graph.Edge, error) {
 	const queryEdge = `
 		SELECT id, from_id, to_id, relation, update_at, source_message_id
@@ -184,7 +205,7 @@ func (s *store) QueryEdge(ctx context.Context, edgeID int) (graph.Edge, error) {
 	return edge, nil
 }
 
-func (s *store) QueryNodeEdgesByRelation(ctx context.Context, nodeID int, relation string) ([]int, error) {
+func (s *store) QueryNodeEdgesByRelation(ctx context.Context, nodeID int, relation graph.Relation) ([]int, error) {
 	const query = `
 		SELECT id
 		FROM edge
