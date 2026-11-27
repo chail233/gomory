@@ -1,6 +1,6 @@
 package graph
 
-var Relations = []string{
+var Relations = []Relation{
 	"属于",
 	"包含",
 	"拥有",

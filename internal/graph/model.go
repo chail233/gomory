@@ -1,10 +1,13 @@
 package graph
 
+type Entity string
+type Relation string
+
 type Node struct {
 	ID              int
 	OutgoingEdgeIDs []int
 	IncomingEdgeIDs []int
-	Entity          string
+	Entity          Entity
 	Alias           []string
 }
 
@@ -12,7 +15,7 @@ type Edge struct {
 	ID              int
 	From            int
 	To              int
-	Relation        string
+	Relation        Relation
 	UpdateAt        int64
 	SourceMessageID int
 }
