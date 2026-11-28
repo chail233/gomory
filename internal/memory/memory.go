@@ -93,6 +93,82 @@ func QueryObject(ctx context.Context, subject graph.Entity, relation graph.Relat
 	return matches, nil
 }
 
+func QueryOutgoing(ctx context.Context, subject graph.Entity) ([]*Memory, error) {
+	const query = `
+		SELECT node.entity, edge.relation, edge.source_message_id
+		FROM edge
+		JOIN node ON node.id = edge.to_id
+		WHERE edge.from_id = ?
+		ORDER BY edge.id
+	`
+	subjectID, err := queryNodeIDByEntity(ctx, sqlite.StoreInstance, subject)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := sqlite.StoreInstance.QueryContext(ctx, query, subjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var matches []*Memory
+	for rows.Next() {
+		var object graph.Entity
+		var relation graph.Relation
+		var sourceMessageID int
+		if err := rows.Scan(&object, &relation, &sourceMessageID); err != nil {
+			return nil, err
+		}
+		matches = append(matches, NewMemory(subject, relation, object, sourceMessageID))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return matches, nil
+}
+
+func QueryIncoming(ctx context.Context, object graph.Entity) ([]*Memory, error) {
+	const query = `
+		SELECT node.entity, edge.relation, edge.source_message_id
+		FROM edge
+		JOIN node ON node.id = edge.from_id
+		WHERE edge.to_id = ?
+		ORDER BY edge.id
+	`
+	objectID, err := queryNodeIDByEntity(ctx, sqlite.StoreInstance, object)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := sqlite.StoreInstance.QueryContext(ctx, query, objectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var matches []*Memory
+	for rows.Next() {
+		var subject graph.Entity
+		var relation graph.Relation
+		var sourceMessageID int
+		if err := rows.Scan(&subject, &relation, &sourceMessageID); err != nil {
+			return nil, err
+		}
+		matches = append(matches, NewMemory(subject, relation, object, sourceMessageID))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return matches, nil
+}
+
 func InsertSourceMessage(ctx context.Context, message string) (int, error) {
 	const insertSourceMessage = `
 		INSERT INTO source_message (message)
