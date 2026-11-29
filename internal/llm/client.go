@@ -9,27 +9,29 @@ import (
 	"github.com/openai/openai-go/v3/option"
 )
 
-type Interface interface {
-	CompleteMessages(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion, model string) (string, error)
+type Completer interface {
+	CompleteMessages(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion) (string, error)
 }
 
 type Client struct {
 	client openai.Client
+	model  string
 }
 
-func NewClient(apiKey string, baseURL string) *Client {
+func NewClient(apiKey string, baseURL string, model string) *Client {
 	opts := []option.RequestOption{
 		option.WithAPIKey(apiKey),
 		option.WithBaseURL(baseURL),
 	}
 	return &Client{
 		client: openai.NewClient(opts...),
+		model:  model,
 	}
 }
 
-func (c *Client) CompleteMessages(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion, model string) (string, error) {
+func (c *Client) CompleteMessages(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion) (string, error) {
 	resp, err := c.client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
-		Model:    model,
+		Model:    c.model,
 		Messages: messages,
 	})
 	if err != nil {

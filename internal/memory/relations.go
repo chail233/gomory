@@ -1,6 +1,8 @@
-package graph
+package memory
 
-var Relations = []Relation{
+import "gomory/internal/graph"
+
+var Relations = []graph.Relation{
 	"属于",
 	"包含",
 	"拥有",

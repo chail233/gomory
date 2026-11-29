@@ -22,7 +22,7 @@ func NewMemory(subject graph.Entity, relation graph.Relation, object graph.Entit
 	return &Memory{Subject: subject, Relation: relation, Object: object, SourceMessageID: sourceMessageID}
 }
 
-func AddMemory(ctx context.Context, mem *Memory) error {
+func AddMemory(store *sqlite.Store, ctx context.Context, mem *Memory) error {
 	const insertFact = `
 		INSERT INTO edge (from_id, to_id, relation, update_at, source_message_id)
 		SELECT ?, ?, ?, ?, ?
@@ -31,7 +31,7 @@ func AddMemory(ctx context.Context, mem *Memory) error {
 		)
 	`
 
-	tx, err := sqlite.StoreInstance.BeginTx(ctx, nil)
+	tx, err := store.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -55,7 +55,7 @@ func AddMemory(ctx context.Context, mem *Memory) error {
 	return tx.Commit()
 }
 
-func QueryObject(ctx context.Context, subject graph.Entity, relation graph.Relation) ([]*Memory, error) {
+func QueryObject(store *sqlite.Store, ctx context.Context, subject graph.Entity, relation graph.Relation) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.source_message_id
 		FROM edge
@@ -64,7 +64,7 @@ func QueryObject(ctx context.Context, subject graph.Entity, relation graph.Relat
 		ORDER BY edge.id
 	`
 
-	subjectID, err := queryNodeIDByEntity(ctx, sqlite.StoreInstance, subject)
+	subjectID, err := queryNodeIDByEntity(ctx, store, subject)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -72,7 +72,7 @@ func QueryObject(ctx context.Context, subject graph.Entity, relation graph.Relat
 		return nil, err
 	}
 
-	rows, err := sqlite.StoreInstance.QueryContext(ctx, query, subjectID, relation)
+	rows, err := store.QueryContext(ctx, query, subjectID, relation)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +93,7 @@ func QueryObject(ctx context.Context, subject graph.Entity, relation graph.Relat
 	return matches, nil
 }
 
-func QueryOutgoing(ctx context.Context, subject graph.Entity) ([]*Memory, error) {
+func QueryOutgoing(store *sqlite.Store, ctx context.Context, subject graph.Entity) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.relation, edge.source_message_id
 		FROM edge
@@ -101,7 +101,7 @@ func QueryOutgoing(ctx context.Context, subject graph.Entity) ([]*Memory, error)
 		WHERE edge.from_id = ?
 		ORDER BY edge.id
 	`
-	subjectID, err := queryNodeIDByEntity(ctx, sqlite.StoreInstance, subject)
+	subjectID, err := queryNodeIDByEntity(ctx, store, subject)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -109,7 +109,7 @@ func QueryOutgoing(ctx context.Context, subject graph.Entity) ([]*Memory, error)
 		return nil, err
 	}
 
-	rows, err := sqlite.StoreInstance.QueryContext(ctx, query, subjectID)
+	rows, err := store.QueryContext(ctx, query, subjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func QueryOutgoing(ctx context.Context, subject graph.Entity) ([]*Memory, error)
 	return matches, nil
 }
 
-func QueryIncoming(ctx context.Context, object graph.Entity) ([]*Memory, error) {
+func QueryIncoming(store *sqlite.Store, ctx context.Context, object graph.Entity) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.relation, edge.source_message_id
 		FROM edge
@@ -139,7 +139,7 @@ func QueryIncoming(ctx context.Context, object graph.Entity) ([]*Memory, error) 
 		WHERE edge.to_id = ?
 		ORDER BY edge.id
 	`
-	objectID, err := queryNodeIDByEntity(ctx, sqlite.StoreInstance, object)
+	objectID, err := queryNodeIDByEntity(ctx, store, object)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -147,7 +147,7 @@ func QueryIncoming(ctx context.Context, object graph.Entity) ([]*Memory, error) 
 		return nil, err
 	}
 
-	rows, err := sqlite.StoreInstance.QueryContext(ctx, query, objectID)
+	rows, err := store.QueryContext(ctx, query, objectID)
 	if err != nil {
 		return nil, err
 	}
@@ -169,12 +169,12 @@ func QueryIncoming(ctx context.Context, object graph.Entity) ([]*Memory, error) 
 	return matches, nil
 }
 
-func InsertSourceMessage(ctx context.Context, message string) (int, error) {
+func InsertSourceMessage(store *sqlite.Store, ctx context.Context, message string) (int, error) {
 	const insertSourceMessage = `
 		INSERT INTO source_message (message)
 		VALUES (?)
 	`
-	result, err := sqlite.StoreInstance.ExecContext(ctx, insertSourceMessage, message)
+	result, err := store.ExecContext(ctx, insertSourceMessage, message)
 	if err != nil {
 		return 0, err
 	}
@@ -185,9 +185,9 @@ func InsertSourceMessage(ctx context.Context, message string) (int, error) {
 	return int(sourceMessageID), nil
 }
 
-func QuerySourceMessage(ctx context.Context, sourceMessageID int) (string, error) {
+func QuerySourceMessage(store *sqlite.Store, ctx context.Context, sourceMessageID int) (string, error) {
 	const query = `SELECT message FROM source_message WHERE id = ?`
 	var message string
-	err := sqlite.StoreInstance.QueryRowContext(ctx, query, sourceMessageID).Scan(&message)
+	err := store.QueryRowContext(ctx, query, sourceMessageID).Scan(&message)
 	return message, err
 }

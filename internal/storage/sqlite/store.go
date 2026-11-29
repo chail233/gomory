@@ -5,13 +5,15 @@ import (
 	"database/sql"
 )
 
-type store struct {
+type Store struct {
 	*sql.DB
 }
 
-var StoreInstance = &store{}
+func NewStore(db *sql.DB) *Store {
+	return &Store{DB: db}
+}
 
-func (s *store) Init(ctx context.Context, db *sql.DB) error {
+func (s *Store) Init(ctx context.Context, db *sql.DB) error {
 	const createNode = `
 		CREATE TABLE IF NOT EXISTS node (
 			id INTEGER PRIMARY KEY,
