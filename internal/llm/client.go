@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -18,15 +19,25 @@ type Client struct {
 	model  string
 }
 
-func NewClient(apiKey string, baseURL string, model string) *Client {
+func NewClient(apiKey string, baseURL string, model string) (*Client, error) {
 	opts := []option.RequestOption{
 		option.WithAPIKey(apiKey),
 		option.WithBaseURL(baseURL),
 	}
+	if apiKey == "" {
+		return nil, errors.New("llm: api key is required")
+	}
+	if baseURL == "" {
+		return nil, errors.New("llm: base url is required")
+	}
+	if model == "" {
+		return nil, errors.New("llm: model is required")
+	}
+	log.Println("Created new OpenAI client")
 	return &Client{
 		client: openai.NewClient(opts...),
 		model:  model,
-	}
+	}, nil
 }
 
 func (c *Client) CompleteMessages(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion) (string, error) {

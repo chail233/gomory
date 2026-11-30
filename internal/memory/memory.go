@@ -12,9 +12,9 @@ import (
 )
 
 type Memory struct {
-	Subject         graph.Entity
-	Relation        graph.Relation
-	Object          graph.Entity
+	Subject         graph.Entity   `json:"subject,omitempty"`
+	Relation        graph.Relation `json:"relation,omitempty"`
+	Object          graph.Entity   `json:"object,omitempty"`
 	SourceMessageID int
 }
 

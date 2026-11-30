@@ -1,6 +1,10 @@
 package memory
 
-import "gomory/internal/graph"
+import (
+	"gomory/internal/graph"
+	"slices"
+	"strings"
+)
 
 var Relations = []graph.Relation{
 	"属于",
@@ -21,4 +25,16 @@ var Relations = []graph.Relation{
 	"忽视",
 	"使用",
 	"是",
+}
+
+func GetRelations() string {
+	strs := make([]string, len(Relations))
+	for i, relation := range Relations {
+		strs[i] = string(relation)
+	}
+	return strings.Join(strs, "\n")
+}
+
+func InRelations(relation graph.Relation) bool {
+	return slices.Contains(Relations, relation)
 }

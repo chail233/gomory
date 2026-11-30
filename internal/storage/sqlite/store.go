@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"log"
 )
 
 type Store struct {
@@ -13,7 +14,7 @@ func NewStore(db *sql.DB) *Store {
 	return &Store{DB: db}
 }
 
-func (s *Store) Init(ctx context.Context, db *sql.DB) error {
+func (s *Store) Init(ctx context.Context) error {
 	const createNode = `
 		CREATE TABLE IF NOT EXISTS node (
 			id INTEGER PRIMARY KEY,
@@ -50,7 +51,7 @@ func (s *Store) Init(ctx context.Context, db *sql.DB) error {
 		CREATE INDEX IF NOT EXISTS edge_to_idx ON edge (to_id)
 	`
 
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -67,6 +68,6 @@ func (s *Store) Init(ctx context.Context, db *sql.DB) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	s.DB = db
+	log.Println("init db success")
 	return nil
 }

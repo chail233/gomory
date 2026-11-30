@@ -1,13 +1,15 @@
 package main
 
 import (
+	"context"
 	"gomory/internal/api"
 	"log"
 )
 
 func main() {
 	gomory := api.NewGomoryService()
-	err := gomory.Start()
+	ctx := context.Background()
+	err := gomory.Start(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
