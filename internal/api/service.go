@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"fmt"
 	"gomory/internal/llm"
 	"gomory/internal/memory"
 	"gomory/internal/storage/sqlite"
@@ -70,4 +71,48 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 		}
 	}
 	return nil
+}
+
+func (g *Gomory) Query(ctx context.Context, query string) ([]memory.Memory, error) {
+	var queries []QueryInput
+	err := json.Unmarshal([]byte(query), &queries)
+	if err != nil {
+		return nil, err
+	}
+	var res []memory.Memory
+	for i, queryInput := range queries {
+		hasSubject := queryInput.Subject != ""
+		hasRelation := queryInput.Relation != ""
+		hasObject := queryInput.Object != ""
+		if (hasSubject && hasRelation && hasObject) || (!hasSubject && !hasObject) {
+			log.Printf("Skip query: %v", queryInput)
+			continue
+		}
+		if hasRelation && !memory.InRelations(queryInput.Relation) {
+			log.Printf("Skip query: %v", queryInput)
+			continue
+		}
+
+		var matches []*memory.Memory
+		var err error
+		switch {
+		case hasSubject && hasObject:
+			matches, err = memory.QueryBetween(g.store, ctx, queryInput.Subject, queryInput.Object)
+		case hasSubject && hasRelation:
+			matches, err = memory.QueryObject(g.store, ctx, queryInput.Subject, queryInput.Relation)
+		case hasObject && hasRelation:
+			matches, err = memory.QuerySubject(g.store, ctx, queryInput.Object, queryInput.Relation)
+		case hasSubject:
+			matches, err = memory.QueryOutgoing(g.store, ctx, queryInput.Subject)
+		default:
+			matches, err = memory.QueryIncoming(g.store, ctx, queryInput.Object)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("query %d: %w", i+1, err)
+		}
+		for _, match := range matches {
+			res = append(res, *match)
+		}
+	}
+	return res, nil
 }
