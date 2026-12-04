@@ -19,7 +19,7 @@ type Client struct {
 	model  string
 }
 
-func NewClient(apiKey string, baseURL string, model string) (*Client, error) {
+func NewClient(baseURL string, apiKey string, model string) (*Client, error) {
 	opts := []option.RequestOption{
 		option.WithAPIKey(apiKey),
 		option.WithBaseURL(baseURL),
