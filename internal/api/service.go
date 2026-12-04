@@ -9,12 +9,16 @@ import (
 	"gomory/internal/memory"
 	"gomory/internal/storage/sqlite"
 	"log"
-	"os"
 
 	"github.com/openai/openai-go/v3"
 )
 
 func (g *Gomory) Start(ctx context.Context) error {
+	config, err := LoadConfig()
+	if err != nil {
+		return err
+	}
+
 	db, err := sql.Open("sqlite", "file:gomory.db?_pragma=foreign_keys(1)")
 	if err != nil {
 		return err
@@ -26,7 +30,8 @@ func (g *Gomory) Start(ctx context.Context) error {
 		db.Close()
 		return err
 	}
-	llmClient, err := llm.NewClient(os.Getenv("OPENAI_API_KEY"), os.Getenv("OPENAI_BASE_URL"), os.Getenv("OPENAI_MODEL"))
+
+	llmClient, err := llm.NewClient(config.BaseURL, config.APIKey, config.Model)
 	if err != nil {
 		return err
 	}
