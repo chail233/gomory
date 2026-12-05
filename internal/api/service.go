@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"gomory/internal/graph"
 	"gomory/internal/llm"
 	"gomory/internal/memory"
 	"gomory/internal/storage/sqlite"
 	"log"
+	"strings"
 
 	"github.com/openai/openai-go/v3"
 )
@@ -60,6 +62,8 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 	if err != nil {
 		return err
 	}
+
+	var pendingEntity []graph.Entity
 	for _, mem := range mems {
 		if !memory.InRelations(mem.Relation) {
 			log.Println("relation not in relations:", mem.Relation)
@@ -73,6 +77,87 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 		err := memory.AddMemory(g.store, ctx, newMem)
 		if err != nil {
 			return err
+		}
+		pendingEntity = append(pendingEntity, mem.Subject, mem.Object)
+	}
+
+	return g.mergeRelatedEntities(ctx, history, pendingEntity)
+}
+
+func (g *Gomory) mergeRelatedEntities(ctx context.Context, history string, pendingEntities []graph.Entity) error {
+	queried := make(map[graph.Entity]struct{}, len(pendingEntities))
+	seenMemories := make(map[memory.Memory]struct{})
+	candidates := make(map[graph.Entity]struct{})
+	var mergeInfo []memory.Memory
+	for _, entity := range pendingEntities {
+		if _, ok := queried[entity]; ok {
+			continue
+		}
+		queried[entity] = struct{}{}
+
+		outgoing, err := memory.QueryOutgoing(g.store, ctx, entity)
+		if err != nil {
+			return fmt.Errorf("query outgoing memories for %q: %w", entity, err)
+		}
+		incoming, err := memory.QueryIncoming(g.store, ctx, entity)
+		if err != nil {
+			return fmt.Errorf("query incoming memories for %q: %w", entity, err)
+		}
+		for _, match := range append(outgoing, incoming...) {
+			if _, ok := seenMemories[*match]; ok {
+				continue
+			}
+			seenMemories[*match] = struct{}{}
+			mergeInfo = append(mergeInfo, *match)
+			candidates[match.Subject] = struct{}{}
+			candidates[match.Object] = struct{}{}
+		}
+	}
+	if len(candidates) < 2 {
+		return nil
+	}
+
+	payload, err := json.Marshal(struct {
+		History  string          `json:"history"`
+		Memories []memory.Memory `json:"memories"`
+	}{History: history, Memories: mergeInfo})
+	if err != nil {
+		return fmt.Errorf("encode entity merge input: %w", err)
+	}
+	response, err := g.languageClient.CompleteMessages(ctx, []openai.ChatCompletionMessageParamUnion{
+		openai.SystemMessage(llm.GetMergePrompt),
+		openai.UserMessage(string(payload)),
+	})
+	if err != nil {
+		return fmt.Errorf("request entity merge groups: %w", err)
+	}
+
+	var groups [][]graph.Entity
+	if err := json.Unmarshal([]byte(response), &groups); err != nil {
+		return fmt.Errorf("decode entity merge groups: %w", err)
+	}
+	seenEntities := make(map[graph.Entity]struct{})
+	for i, group := range groups {
+		if len(group) < 2 {
+			return fmt.Errorf("entity merge group %d needs at least two names", i+1)
+		}
+		for _, entity := range group {
+			if _, ok := candidates[entity]; !ok || strings.TrimSpace(string(entity)) == "" {
+				return fmt.Errorf("entity merge group %d contains invalid candidate %q", i+1, entity)
+			}
+			if _, ok := seenEntities[entity]; ok {
+				return fmt.Errorf("entity %q appears more than once in merge groups", entity)
+			}
+			seenEntities[entity] = struct{}{}
+		}
+	}
+
+	for _, group := range groups {
+		target := group[0]
+		for _, source := range group[1:] {
+			if _, err := memory.MergeEntity(g.store, ctx, target, source); err != nil {
+				return fmt.Errorf("merge entity %q into %q: %w", source, target, err)
+			}
 		}
 	}
 	return nil
