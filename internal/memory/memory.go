@@ -2,7 +2,9 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gomory/internal/graph"
@@ -74,4 +76,65 @@ func QuerySourceMessage(store *sqlite.Store, ctx context.Context, sourceMessageI
 	var message string
 	err := store.QueryRowContext(ctx, query, sourceMessageID).Scan(&message)
 	return message, err
+}
+
+// MergeEntity keeps the node for entity1 and merges the node for entity2 into it.
+func MergeEntity(store *sqlite.Store, ctx context.Context, entity1, entity2 graph.Entity) (int, error) {
+	if strings.TrimSpace(string(entity1)) == "" || strings.TrimSpace(string(entity2)) == "" {
+		return 0, errors.New("both entity names are required")
+	}
+
+	const copyAliases = `
+		INSERT INTO node_alias (node_id, alias)
+		SELECT ?, alias FROM node_alias WHERE node_id = ?
+		ON CONFLICT (node_id, alias) DO NOTHING
+	`
+	const addOldName = `
+		INSERT INTO node_alias (node_id, alias) VALUES (?, ?)
+		ON CONFLICT (node_id, alias) DO NOTHING
+	`
+	const moveEdges = `
+		UPDATE edge
+		SET from_id = CASE WHEN from_id = ? THEN ? ELSE from_id END,
+		    to_id = CASE WHEN to_id = ? THEN ? ELSE to_id END
+		WHERE from_id = ? OR to_id = ?
+	`
+
+	tx, err := store.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	target, err := queryNodeByName(ctx, tx, entity1)
+	if err != nil {
+		return 0, fmt.Errorf("resolve merge target %q: %w", entity1, err)
+	}
+	source, err := queryNodeByName(ctx, tx, entity2)
+	if err != nil {
+		return 0, fmt.Errorf("resolve merge source %q: %w", entity2, err)
+	}
+	if target.ID == source.ID {
+		return target.ID, tx.Commit()
+	}
+
+	if _, err := tx.ExecContext(ctx, copyAliases, target.ID, source.ID); err != nil {
+		return 0, fmt.Errorf("move entity aliases: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, addOldName, target.ID, source.Entity); err != nil {
+		return 0, fmt.Errorf("save previous entity name as alias: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, moveEdges, source.ID, target.ID, source.ID, target.ID, source.ID, source.ID); err != nil {
+		return 0, fmt.Errorf("move entity edges: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM node_alias WHERE node_id = ?", source.ID); err != nil {
+		return 0, fmt.Errorf("remove old entity aliases: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM node WHERE id = ?", source.ID); err != nil {
+		return 0, fmt.Errorf("remove merged node: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit entity merge: %w", err)
+	}
+	return target.ID, nil
 }

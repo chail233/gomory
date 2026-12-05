@@ -18,14 +18,14 @@ func QueryObject(store *sqlite.Store, ctx context.Context, subject graph.Entity,
 		ORDER BY edge.id
 	`
 
-	subjectID, err := queryNodeIDByEntity(ctx, store, subject)
+	subjectNode, err := queryNodeByName(ctx, store, subject)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, subjectID, relation)
+	rows, err := store.QueryContext(ctx, query, subjectNode.ID, relation)
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +33,7 @@ func QueryObject(store *sqlite.Store, ctx context.Context, subject graph.Entity,
 
 	var matches []*Memory
 	for rows.Next() {
-		match := Memory{Subject: subject, Relation: relation}
+		match := Memory{Subject: subjectNode.Entity, Relation: relation}
 		if err := rows.Scan(&match.Object, &match.SourceMessageID); err != nil {
 			return nil, err
 		}
@@ -54,14 +54,14 @@ func QueryOutgoing(store *sqlite.Store, ctx context.Context, subject graph.Entit
 		ORDER BY edge.id
 	`
 
-	subjectID, err := queryNodeIDByEntity(ctx, store, subject)
+	subjectNode, err := queryNodeByName(ctx, store, subject)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, subjectID)
+	rows, err := store.QueryContext(ctx, query, subjectNode.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func QueryOutgoing(store *sqlite.Store, ctx context.Context, subject graph.Entit
 
 	var matches []*Memory
 	for rows.Next() {
-		match := Memory{Subject: subject}
+		match := Memory{Subject: subjectNode.Entity}
 		if err := rows.Scan(&match.Object, &match.Relation, &match.SourceMessageID); err != nil {
 			return nil, err
 		}
@@ -90,14 +90,14 @@ func QuerySubject(store *sqlite.Store, ctx context.Context, object graph.Entity,
 		ORDER BY edge.id
 	`
 
-	objectID, err := queryNodeIDByEntity(ctx, store, object)
+	objectNode, err := queryNodeByName(ctx, store, object)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, objectID, relation)
+	rows, err := store.QueryContext(ctx, query, objectNode.ID, relation)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func QuerySubject(store *sqlite.Store, ctx context.Context, object graph.Entity,
 
 	var matches []*Memory
 	for rows.Next() {
-		match := Memory{Relation: relation, Object: object}
+		match := Memory{Relation: relation, Object: objectNode.Entity}
 		if err := rows.Scan(&match.Subject, &match.SourceMessageID); err != nil {
 			return nil, err
 		}
@@ -126,14 +126,14 @@ func QueryIncoming(store *sqlite.Store, ctx context.Context, object graph.Entity
 		ORDER BY edge.id
 	`
 
-	objectID, err := queryNodeIDByEntity(ctx, store, object)
+	objectNode, err := queryNodeByName(ctx, store, object)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, objectID)
+	rows, err := store.QueryContext(ctx, query, objectNode.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func QueryIncoming(store *sqlite.Store, ctx context.Context, object graph.Entity
 
 	var matches []*Memory
 	for rows.Next() {
-		match := Memory{Object: object}
+		match := Memory{Object: objectNode.Entity}
 		if err := rows.Scan(&match.Subject, &match.Relation, &match.SourceMessageID); err != nil {
 			return nil, err
 		}
@@ -161,21 +161,21 @@ func QueryBetween(store *sqlite.Store, ctx context.Context, subject, object grap
 		ORDER BY edge.id
 	`
 
-	subjectID, err := queryNodeIDByEntity(ctx, store, subject)
+	subjectNode, err := queryNodeByName(ctx, store, subject)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	objectID, err := queryNodeIDByEntity(ctx, store, object)
+	objectNode, err := queryNodeByName(ctx, store, object)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, subjectID, objectID)
+	rows, err := store.QueryContext(ctx, query, subjectNode.ID, objectNode.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +183,7 @@ func QueryBetween(store *sqlite.Store, ctx context.Context, subject, object grap
 
 	var matches []*Memory
 	for rows.Next() {
-		match := Memory{Subject: subject, Object: object}
+		match := Memory{Subject: subjectNode.Entity, Object: objectNode.Entity}
 		if err := rows.Scan(&match.Relation, &match.SourceMessageID); err != nil {
 			return nil, err
 		}

@@ -44,6 +44,9 @@ func (s *Store) Init(ctx context.Context) error {
 			PRIMARY KEY (node_id, alias)
 		)
 	`
+	const createAliasIndex = `
+		CREATE INDEX IF NOT EXISTS node_alias_name_idx ON node_alias (alias, node_id)
+	`
 	const createOutgoingIndex = `
 		CREATE INDEX IF NOT EXISTS edge_from_relation_idx ON edge (from_id, relation)
 	`
@@ -59,7 +62,7 @@ func (s *Store) Init(ctx context.Context) error {
 
 	for _, statement := range []string{
 		createNode, createSourceMessage, createEdge, createNodeAlias,
-		createOutgoingIndex, createIncomingIndex,
+		createAliasIndex, createOutgoingIndex, createIncomingIndex,
 	} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return err

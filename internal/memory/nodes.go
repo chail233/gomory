@@ -11,43 +11,57 @@ import (
 func getOrInsertNode(ctx context.Context, tx *sql.Tx, entity graph.Entity) (int, error) {
 	const insertNode = `
 		INSERT INTO node (entity)
-		SELECT ? WHERE NOT EXISTS (SELECT 1 FROM node WHERE entity = ?)
+		SELECT ?
+		WHERE NOT EXISTS (SELECT 1 FROM node WHERE entity = ?)
+		  AND NOT EXISTS (SELECT 1 FROM node_alias WHERE alias = ?)
 	`
-	if _, err := tx.ExecContext(ctx, insertNode, entity, entity); err != nil {
+	if _, err := tx.ExecContext(ctx, insertNode, entity, entity, entity); err != nil {
 		return 0, err
 	}
-	return queryNodeIDByEntity(ctx, tx, entity)
+	node, err := queryNodeByName(ctx, tx, entity)
+	if err != nil {
+		return 0, err
+	}
+	return node.ID, err
 }
 
 type rowQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-func queryNodeIDByEntity(ctx context.Context, db rowQuerier, entity graph.Entity) (int, error) {
-	const query = `SELECT id FROM node WHERE entity = ? LIMIT 2`
-	rows, err := db.QueryContext(ctx, query, entity)
+func queryNodeByName(ctx context.Context, db rowQuerier, name graph.Entity) (graph.Node, error) {
+	const query = `
+		SELECT id, entity FROM node WHERE entity = ?
+		UNION
+		SELECT node.id, node.entity
+		FROM node_alias
+		JOIN node ON node.id = node_alias.node_id
+		WHERE node_alias.alias = ?
+		LIMIT 2
+	`
+	rows, err := db.QueryContext(ctx, query, name, name)
 	if err != nil {
-		return 0, err
+		return graph.Node{}, err
 	}
 	defer rows.Close()
 
-	var ids []int
+	var matches []graph.Node
 	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err != nil {
-			return 0, err
+		var node graph.Node
+		if err := rows.Scan(&node.ID, &node.Entity); err != nil {
+			return graph.Node{}, err
 		}
-		ids = append(ids, id)
+		matches = append(matches, node)
 	}
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return graph.Node{}, err
 	}
-	switch len(ids) {
+	switch len(matches) {
 	case 0:
-		return 0, sql.ErrNoRows
+		return graph.Node{}, sql.ErrNoRows
 	case 1:
-		return ids[0], nil
+		return matches[0], nil
 	default:
-		return 0, fmt.Errorf("multiple nodes match entity %q", entity)
+		return graph.Node{}, fmt.Errorf("multiple nodes match entity %q", name)
 	}
 }
