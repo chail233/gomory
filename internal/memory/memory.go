@@ -37,18 +37,18 @@ func AddMemory(store *sqlite.Store, ctx context.Context, mem *Memory) error {
 	}
 	defer tx.Rollback()
 
-	fromID, err := getOrInsertNode(ctx, tx, mem.Subject)
+	subject, err := queryNodeByName(ctx, tx, mem.Subject)
 	if err != nil {
 		return fmt.Errorf("resolve subject: %w", err)
 	}
-	toID, err := getOrInsertNode(ctx, tx, mem.Object)
+	object, err := queryNodeByName(ctx, tx, mem.Object)
 	if err != nil {
 		return fmt.Errorf("resolve object: %w", err)
 	}
 
 	if _, err := tx.ExecContext(ctx, insertFact,
-		fromID, toID, mem.Relation, time.Now().Unix(), mem.SourceMessageID,
-		fromID, mem.Relation, toID,
+		subject.ID, object.ID, mem.Relation, time.Now().Unix(), mem.SourceMessageID,
+		subject.ID, mem.Relation, object.ID,
 	); err != nil {
 		return fmt.Errorf("insert fact: %w", err)
 	}
