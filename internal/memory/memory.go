@@ -16,10 +16,17 @@ type Memory struct {
 	Relation        graph.Relation `json:"relation,omitempty"`
 	Object          graph.Entity   `json:"object,omitempty"`
 	SourceMessageID int
+	Time            int64 `json:"time"` // Unix seconds, stored as edge.update_at.
 }
 
 func NewMemory(subject graph.Entity, relation graph.Relation, object graph.Entity, sourceMessageID int) *Memory {
-	return &Memory{Subject: subject, Relation: relation, Object: object, SourceMessageID: sourceMessageID}
+	return &Memory{
+		Subject:         subject,
+		Relation:        relation,
+		Object:          object,
+		SourceMessageID: sourceMessageID,
+		Time:            time.Now().Unix(),
+	}
 }
 
 func AddMemory(store *sqlite.Store, ctx context.Context, mem *Memory) error {
@@ -46,8 +53,12 @@ func AddMemory(store *sqlite.Store, ctx context.Context, mem *Memory) error {
 		return fmt.Errorf("resolve object: %w", err)
 	}
 
+	updateAt := mem.Time
+	if updateAt == 0 {
+		updateAt = time.Now().Unix()
+	}
 	if _, err := tx.ExecContext(ctx, insertFact,
-		subject.ID, object.ID, mem.Relation, time.Now().Unix(), mem.SourceMessageID,
+		subject.ID, object.ID, mem.Relation, updateAt, mem.SourceMessageID,
 		subject.ID, mem.Relation, object.ID,
 	); err != nil {
 		return fmt.Errorf("insert fact: %w", err)

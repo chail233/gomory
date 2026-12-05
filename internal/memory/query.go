@@ -11,7 +11,7 @@ import (
 
 func QueryObject(store *sqlite.Store, ctx context.Context, subject graph.Entity, relation graph.Relation) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.source_message_id
+		SELECT node.entity, edge.source_message_id, edge.update_at
 		FROM edge
 		JOIN node ON node.id = edge.to_id
 		WHERE edge.from_id = ? AND edge.relation = ?
@@ -34,7 +34,7 @@ func QueryObject(store *sqlite.Store, ctx context.Context, subject graph.Entity,
 	var matches []*Memory
 	for rows.Next() {
 		match := Memory{Subject: subjectNode.Entity, Relation: relation}
-		if err := rows.Scan(&match.Object, &match.SourceMessageID); err != nil {
+		if err := rows.Scan(&match.Object, &match.SourceMessageID, &match.Time); err != nil {
 			return nil, err
 		}
 		matches = append(matches, &match)
@@ -47,7 +47,7 @@ func QueryObject(store *sqlite.Store, ctx context.Context, subject graph.Entity,
 
 func QueryOutgoing(store *sqlite.Store, ctx context.Context, subject graph.Entity) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.relation, edge.source_message_id
+		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at
 		FROM edge
 		JOIN node ON node.id = edge.to_id
 		WHERE edge.from_id = ?
@@ -70,7 +70,7 @@ func QueryOutgoing(store *sqlite.Store, ctx context.Context, subject graph.Entit
 	var matches []*Memory
 	for rows.Next() {
 		match := Memory{Subject: subjectNode.Entity}
-		if err := rows.Scan(&match.Object, &match.Relation, &match.SourceMessageID); err != nil {
+		if err := rows.Scan(&match.Object, &match.Relation, &match.SourceMessageID, &match.Time); err != nil {
 			return nil, err
 		}
 		matches = append(matches, &match)
@@ -83,7 +83,7 @@ func QueryOutgoing(store *sqlite.Store, ctx context.Context, subject graph.Entit
 
 func QuerySubject(store *sqlite.Store, ctx context.Context, object graph.Entity, relation graph.Relation) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.source_message_id
+		SELECT node.entity, edge.source_message_id, edge.update_at
 		FROM edge
 		JOIN node ON node.id = edge.from_id
 		WHERE edge.to_id = ? AND edge.relation = ?
@@ -106,7 +106,7 @@ func QuerySubject(store *sqlite.Store, ctx context.Context, object graph.Entity,
 	var matches []*Memory
 	for rows.Next() {
 		match := Memory{Relation: relation, Object: objectNode.Entity}
-		if err := rows.Scan(&match.Subject, &match.SourceMessageID); err != nil {
+		if err := rows.Scan(&match.Subject, &match.SourceMessageID, &match.Time); err != nil {
 			return nil, err
 		}
 		matches = append(matches, &match)
@@ -119,7 +119,7 @@ func QuerySubject(store *sqlite.Store, ctx context.Context, object graph.Entity,
 
 func QueryIncoming(store *sqlite.Store, ctx context.Context, object graph.Entity) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.relation, edge.source_message_id
+		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at
 		FROM edge
 		JOIN node ON node.id = edge.from_id
 		WHERE edge.to_id = ?
@@ -142,7 +142,7 @@ func QueryIncoming(store *sqlite.Store, ctx context.Context, object graph.Entity
 	var matches []*Memory
 	for rows.Next() {
 		match := Memory{Object: objectNode.Entity}
-		if err := rows.Scan(&match.Subject, &match.Relation, &match.SourceMessageID); err != nil {
+		if err := rows.Scan(&match.Subject, &match.Relation, &match.SourceMessageID, &match.Time); err != nil {
 			return nil, err
 		}
 		matches = append(matches, &match)
@@ -155,7 +155,7 @@ func QueryIncoming(store *sqlite.Store, ctx context.Context, object graph.Entity
 
 func QueryBetween(store *sqlite.Store, ctx context.Context, subject, object graph.Entity) ([]*Memory, error) {
 	const query = `
-		SELECT edge.relation, edge.source_message_id
+		SELECT edge.relation, edge.source_message_id, edge.update_at
 		FROM edge
 		WHERE edge.from_id = ? AND edge.to_id = ?
 		ORDER BY edge.id
@@ -184,7 +184,7 @@ func QueryBetween(store *sqlite.Store, ctx context.Context, subject, object grap
 	var matches []*Memory
 	for rows.Next() {
 		match := Memory{Subject: subjectNode.Entity, Object: objectNode.Entity}
-		if err := rows.Scan(&match.Relation, &match.SourceMessageID); err != nil {
+		if err := rows.Scan(&match.Relation, &match.SourceMessageID, &match.Time); err != nil {
 			return nil, err
 		}
 		matches = append(matches, &match)
