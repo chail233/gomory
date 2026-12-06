@@ -163,13 +163,15 @@ func (g *Gomory) mergeRelatedEntities(ctx context.Context, history string, pendi
 	return nil
 }
 
-func (g *Gomory) Query(ctx context.Context, query string) ([]memory.Memory, error) {
+func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {
 	var queries []QueryInput
 	err := json.Unmarshal([]byte(query), &queries)
 	if err != nil {
-		return nil, err
+		return QueryOutput{}, err
 	}
-	var res []memory.Memory
+	res := QueryOutput{Memories: []memory.Memory{}}
+	seenSourceIDs := make(map[int]struct{})
+	var sourceIDs []int
 	for i, queryInput := range queries {
 		hasSubject := queryInput.Subject != ""
 		hasRelation := queryInput.Relation != ""
@@ -198,11 +200,28 @@ func (g *Gomory) Query(ctx context.Context, query string) ([]memory.Memory, erro
 			matches, err = memory.QueryIncoming(g.store, ctx, queryInput.Object)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("query %d: %w", i+1, err)
+			return QueryOutput{}, fmt.Errorf("query %d: %w", i+1, err)
 		}
 		for _, match := range matches {
-			res = append(res, *match)
+			res.Memories = append(res.Memories, *match)
+			if _, seen := seenSourceIDs[match.SourceMessageID]; !seen {
+				seenSourceIDs[match.SourceMessageID] = struct{}{}
+				sourceIDs = append(sourceIDs, match.SourceMessageID)
+			}
 		}
+	}
+
+	messages, err := memory.QuerySourceMessages(g.store, ctx, sourceIDs)
+	if err != nil {
+		return QueryOutput{}, fmt.Errorf("query source messages: %w", err)
+	}
+	res.Messages = make([]SourceMessage, 0, len(sourceIDs))
+	for _, id := range sourceIDs {
+		content, ok := messages[id]
+		if !ok {
+			return QueryOutput{}, fmt.Errorf("query source message %d: %w", id, sql.ErrNoRows)
+		}
+		res.Messages = append(res.Messages, SourceMessage{ID: id, Content: content})
 	}
 	return res, nil
 }

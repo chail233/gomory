@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -82,11 +83,39 @@ func InsertSourceMessage(store *sqlite.Store, ctx context.Context, message strin
 	return int(sourceMessageID), nil
 }
 
-func QuerySourceMessage(store *sqlite.Store, ctx context.Context, sourceMessageID int) (string, error) {
-	const query = `SELECT message FROM source_message WHERE id = ?`
-	var message string
-	err := store.QueryRowContext(ctx, query, sourceMessageID).Scan(&message)
-	return message, err
+func QuerySourceMessages(store *sqlite.Store, ctx context.Context, sourceMessageIDs []int) (map[int]string, error) {
+	messages := make(map[int]string, len(sourceMessageIDs))
+	if len(sourceMessageIDs) == 0 {
+		return messages, nil
+	}
+
+	const query = `
+		SELECT id, message
+		FROM source_message
+		WHERE id IN (SELECT value FROM json_each(?))
+	`
+	ids, err := json.Marshal(sourceMessageIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := store.QueryContext(ctx, query, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id int
+		var message string
+		if err := rows.Scan(&id, &message); err != nil {
+			return nil, err
+		}
+		messages[id] = message
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return messages, nil
 }
 
 // MergeEntity keeps the node for entity1 and merges the node for entity2 into it.
