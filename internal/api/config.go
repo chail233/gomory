@@ -1,10 +1,16 @@
 package api
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"os"
+	"sync"
 )
+
+const configPath = "config.json"
+
+var configLoadMu sync.Mutex
 
 type Config struct {
 	BaseURL string `json:"base_url"`
@@ -13,25 +19,26 @@ type Config struct {
 }
 
 func LoadConfig() (Config, error) {
-	config := Config{}
-	config.BaseURL = os.Getenv("BASE_URL")
-	config.APIKey = os.Getenv("API_KEY")
-	config.Model = os.Getenv("MODEL")
-	var configStore Config
-	configByte, err := os.ReadFile("config.json")
+	configLoadMu.Lock()
+	defer configLoadMu.Unlock()
+
+	configByte, err := os.ReadFile(configPath)
 	if errors.Is(err, os.ErrNotExist) {
-		configByte = nil
-	} else if err != nil {
-		return config, err
-	}
-	if configByte != nil {
-		err = json.Unmarshal(configByte, &configStore)
-		if err != nil {
-			return config, err
+		err = createEmptyConfig()
+		if err == nil {
+			return Config{}, errors.New("config: created config.json. Fill in base_url, api_key and model")
 		}
-		config.BaseURL = configStore.BaseURL
-		config.APIKey = configStore.APIKey
-		config.Model = configStore.Model
+		if errors.Is(err, os.ErrExist) {
+			configByte, err = os.ReadFile(configPath)
+		}
+	}
+	if err != nil {
+		return Config{}, err
+	}
+
+	var config Config
+	if err := json.Unmarshal(configByte, &config); err != nil {
+		return Config{}, err
 	}
 	if config.BaseURL == "" {
 		return config, errors.New("config: base URL is required")
@@ -43,4 +50,21 @@ func LoadConfig() (Config, error) {
 		return config, errors.New("config: model is required")
 	}
 	return config, nil
+}
+
+func createEmptyConfig() error {
+	configByte, err := json.Marshal(Config{}, jsontext.WithIndent("  "))
+	if err != nil {
+		return err
+	}
+
+	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(append(configByte, '\n'))
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return errors.Join(err, os.Remove(configPath))
+	}
+	return nil
 }
