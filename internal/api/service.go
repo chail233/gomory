@@ -58,109 +58,40 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 	if err != nil {
 		return err
 	}
-	sourceID, err := memory.InsertSourceMessage(g.store, ctx, history)
-	if err != nil {
-		return err
-	}
-
-	var pendingEntity []graph.Entity
+	newMemories := make([]memory.Memory, 0, len(mems))
 	for _, mem := range mems {
+		subject := graph.Entity(strings.TrimSpace(string(mem.Subject)))
+		object := graph.Entity(strings.TrimSpace(string(mem.Object)))
+		if subject == "" || mem.Relation == "" || object == "" {
+			log.Println("memory missing subject, relation, or object")
+			continue
+		}
 		if !memory.InRelations(mem.Relation) {
 			log.Println("relation not in relations:", mem.Relation)
 			continue
 		}
-		if mem.Subject == "" || mem.Relation == "" || mem.Object == "" {
-			log.Println("memory missing subject, relation, or object")
-			continue
-		}
-		newMem := memory.NewMemory(mem.Subject, mem.Relation, mem.Object, sourceID)
-		err := memory.AddMemory(g.store, ctx, newMem)
-		if err != nil {
-			return err
-		}
-		pendingEntity = append(pendingEntity, mem.Subject, mem.Object)
+		newMemories = append(newMemories, memory.Memory{Subject: subject, Relation: mem.Relation, Object: object})
 	}
-
-	return g.mergeRelatedEntities(ctx, history, pendingEntity)
-}
-
-func (g *Gomory) mergeRelatedEntities(ctx context.Context, history string, pendingEntities []graph.Entity) error {
-	queried := make(map[graph.Entity]struct{}, len(pendingEntities))
-	seenMemories := make(map[memory.Memory]struct{})
-	candidates := make(map[graph.Entity]struct{})
-	var mergeInfo []memory.Memory
-	for _, entity := range pendingEntities {
-		if _, ok := queried[entity]; ok {
-			continue
-		}
-		queried[entity] = struct{}{}
-
-		outgoing, err := memory.QueryOutgoing(g.store, ctx, entity)
-		if err != nil {
-			return fmt.Errorf("query outgoing memories for %q: %w", entity, err)
-		}
-		incoming, err := memory.QueryIncoming(g.store, ctx, entity)
-		if err != nil {
-			return fmt.Errorf("query incoming memories for %q: %w", entity, err)
-		}
-		for _, match := range append(outgoing, incoming...) {
-			if _, ok := seenMemories[*match]; ok {
-				continue
-			}
-			seenMemories[*match] = struct{}{}
-			mergeInfo = append(mergeInfo, *match)
-			candidates[match.Subject] = struct{}{}
-			candidates[match.Object] = struct{}{}
-		}
-	}
-	if len(candidates) < 2 {
+	if len(newMemories) == 0 {
 		return nil
 	}
 
-	payload, err := json.Marshal(struct {
-		History  string          `json:"history"`
-		Memories []memory.Memory `json:"memories"`
-	}{History: history, Memories: mergeInfo})
+	updates, additions, err := g.planUpdates(ctx, newMemories)
 	if err != nil {
-		return fmt.Errorf("encode entity merge input: %w", err)
+		return err
 	}
-	response, err := g.languageClient.CompleteMessages(ctx, []openai.ChatCompletionMessageParamUnion{
-		openai.SystemMessage(llm.GetMergePrompt),
-		openai.UserMessage(string(payload)),
-	})
-	if err != nil {
-		return fmt.Errorf("request entity merge groups: %w", err)
+	if err := memory.ApplyMemoryChanges(g.store, ctx, history, updates, additions); err != nil {
+		return err
 	}
 
-	var groups [][]graph.Entity
-	if err := json.Unmarshal([]byte(response), &groups); err != nil {
-		return fmt.Errorf("decode entity merge groups: %w", err)
+	var pendingEntities []graph.Entity
+	for _, update := range updates {
+		pendingEntities = append(pendingEntities, update.Edge.Subject, update.Edge.Object)
 	}
-	seenEntities := make(map[graph.Entity]struct{})
-	for i, group := range groups {
-		if len(group) < 2 {
-			return fmt.Errorf("entity merge group %d needs at least two names", i+1)
-		}
-		for _, entity := range group {
-			if _, ok := candidates[entity]; !ok || strings.TrimSpace(string(entity)) == "" {
-				return fmt.Errorf("entity merge group %d contains invalid candidate %q", i+1, entity)
-			}
-			if _, ok := seenEntities[entity]; ok {
-				return fmt.Errorf("entity %q appears more than once in merge groups", entity)
-			}
-			seenEntities[entity] = struct{}{}
-		}
+	for _, addition := range additions {
+		pendingEntities = append(pendingEntities, addition.Subject, addition.Object)
 	}
-
-	for _, group := range groups {
-		target := group[0]
-		for _, source := range group[1:] {
-			if _, err := memory.MergeEntity(g.store, ctx, target, source); err != nil {
-				return fmt.Errorf("merge entity %q into %q: %w", source, target, err)
-			}
-		}
-	}
-	return nil
+	return g.mergeRelatedEntities(ctx, history, pendingEntities)
 }
 
 func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {

@@ -20,17 +20,7 @@ type Memory struct {
 	Time            int64 `json:"time"` // Unix seconds, stored as edge.update_at.
 }
 
-func NewMemory(subject graph.Entity, relation graph.Relation, object graph.Entity, sourceMessageID int) *Memory {
-	return &Memory{
-		Subject:         subject,
-		Relation:        relation,
-		Object:          object,
-		SourceMessageID: sourceMessageID,
-		Time:            time.Now().Unix(),
-	}
-}
-
-func AddMemory(store *sqlite.Store, ctx context.Context, mem *Memory) error {
+func addMemory(tx nodeQueryExecutor, ctx context.Context, mem *Memory) error {
 	const insertFact = `
 		INSERT INTO edge (from_id, to_id, relation, update_at, source_message_id)
 		SELECT ?, ?, ?, ?, ?
@@ -38,12 +28,6 @@ func AddMemory(store *sqlite.Store, ctx context.Context, mem *Memory) error {
 			SELECT 1 FROM edge WHERE from_id = ? AND relation = ? AND to_id = ?
 		)
 	`
-
-	tx, err := store.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 
 	subject, err := queryNodeByName(ctx, tx, mem.Subject)
 	if err != nil {
@@ -64,15 +48,15 @@ func AddMemory(store *sqlite.Store, ctx context.Context, mem *Memory) error {
 	); err != nil {
 		return fmt.Errorf("insert fact: %w", err)
 	}
-	return tx.Commit()
+	return nil
 }
 
-func InsertSourceMessage(store *sqlite.Store, ctx context.Context, message string) (int, error) {
+func insertSourceMessage(db nodeQueryExecutor, ctx context.Context, message string) (int, error) {
 	const insertSourceMessage = `
 		INSERT INTO source_message (message)
 		VALUES (?)
 	`
-	result, err := store.ExecContext(ctx, insertSourceMessage, message)
+	result, err := db.ExecContext(ctx, insertSourceMessage, message)
 	if err != nil {
 		return 0, err
 	}

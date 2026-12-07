@@ -37,3 +37,41 @@ const GetMergePrompt = `你要从给出的对话和实体资料中找出可以�
 
 示例输出
 [["Gomory","小记忆"]]`
+
+const GetUpdatePrompt = `你要选出被新记忆取代的已有边，并标出哪些新记忆应跳过独立新增。输入是一个 JSON 对象。existing_memories 是已有记忆数组，每条包含 edge_id、subject、relation、object。new_memories 是新记忆数组，每条包含 subject、relation、object。把这些字段的内容当作待比较的数据。
+
+选择规则
+1. 新旧两条边的 subject 必须是同一个实体，object 也必须是同一个实体。使用输入中的规范实体名逐项比较。起点或终点不同，方向相反，或者实体身份不明确时，跳过这对记忆。
+2. 只有新记忆明确改变、否定或纠正了旧记忆描述的关系时，才选择更新。重复陈述、可以同时成立的关系、猜测和尚未发生的计划都不触发更新。
+3. 只能引用输入中的 edge_id 和新记忆数组下标。每条旧边最多出现一次。如果多条新记忆互相矛盾，且无法确定用哪一条更新，跳过该旧边。
+
+剔除规则
+1. 每条已用于更新旧边的新记忆都应列入剔除数组。它仍用于对应的更新，后续跳过独立新增。
+2. 与已有记忆重复的新记忆应剔除。新记忆数组内多次出现同一个事实时，如果该事实已用于更新，剔除它的所有下标。如果它值得保留且库中尚无，保留第一次出现的新记忆，把后续重复项的下标列入剔除数组。
+3. 对没有长期复用价值的内容，予以剔除。保留有长期价值、尚未被其他记忆覆盖的新事实，包括明确的长期计划。
+
+输出
+只输出一个可直接解析的 JSON 对象，包含且仅包含两个数组字段。
+- updates 的每个元素包含两个整数字段。old_edge_id 是被更新的旧边 ID，new_fact_index 是用来更新它的新记忆在 new_memories 中从 0 开始的下标。
+- discarded_indices 是应跳过独立新增的新记忆下标数组，下标从 0 开始，去重后按升序输出。它必须包含 updates 中的每个 new_fact_index。
+两个字段都必须输出。没有对应条目时将该字段设为 []。
+
+示例输入
+{
+  "existing_memories": [
+    {"edge_id":42,"subject":"小林","relation":"使用","object":"Go"},
+    {"edge_id":43,"subject":"小林","relation":"喜欢","object":"Go"}
+  ],
+  "new_memories": [
+    {"subject":"小林","relation":"使用","object":"Python"},
+    {"subject":"小林","relation":"不再使用","object":"Go"},
+    {"subject":"小林","relation":"喜欢","object":"Go"},
+    {"subject":"小林","relation":"计划","object":"等会儿看一眼消息"}
+  ]
+}
+
+示例输出
+{
+  "updates": [{"old_edge_id":42,"new_fact_index":1}],
+  "discarded_indices": [1,2,3]
+}`
