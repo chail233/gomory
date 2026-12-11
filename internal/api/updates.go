@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"gomory/internal/graph"
+	"log"
 	"strings"
 
 	"gomory/internal/llm"
@@ -175,22 +176,19 @@ func (g *Gomory) mergeRelatedEntities(ctx context.Context, history string, pendi
 		return fmt.Errorf("decode entity merge groups: %w", err)
 	}
 	seenEntities := make(map[graph.Entity]struct{})
+	validGroups := make([][]graph.Entity, 0, len(groups))
 	for i, group := range groups {
-		if len(group) < 2 {
-			return fmt.Errorf("entity merge group %d needs at least two names", i+1)
+		if reason := mergeGroupProblem(group, candidates, seenEntities); reason != "" {
+			log.Printf("Skip entity merge group %d: %s", i+1, reason)
+			continue
 		}
 		for _, entity := range group {
-			if _, ok := candidates[entity]; !ok || strings.TrimSpace(string(entity)) == "" {
-				return fmt.Errorf("entity merge group %d contains invalid candidate %q", i+1, entity)
-			}
-			if _, ok := seenEntities[entity]; ok {
-				return fmt.Errorf("entity %q appears more than once in merge groups", entity)
-			}
 			seenEntities[entity] = struct{}{}
 		}
+		validGroups = append(validGroups, group)
 	}
 
-	for _, group := range groups {
+	for _, group := range validGroups {
 		target := group[0]
 		for _, source := range group[1:] {
 			if _, err := memory.MergeEntity(g.store, ctx, target, source); err != nil {
@@ -199,4 +197,28 @@ func (g *Gomory) mergeRelatedEntities(ctx context.Context, history string, pendi
 		}
 	}
 	return nil
+}
+
+func mergeGroupProblem(group []graph.Entity, candidates, seen map[graph.Entity]struct{}) string {
+	if len(group) < 2 {
+		return "needs at least two names"
+	}
+
+	inGroup := make(map[graph.Entity]struct{}, len(group))
+	for _, entity := range group {
+		if strings.TrimSpace(string(entity)) == "" {
+			return "contains an empty name"
+		}
+		if _, ok := candidates[entity]; !ok {
+			return fmt.Sprintf("contains unknown candidate %q", entity)
+		}
+		if _, ok := inGroup[entity]; ok {
+			return fmt.Sprintf("repeats %q", entity)
+		}
+		if _, ok := seen[entity]; ok {
+			return fmt.Sprintf("%q already appears in an earlier group", entity)
+		}
+		inGroup[entity] = struct{}{}
+	}
+	return ""
 }

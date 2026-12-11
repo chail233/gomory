@@ -17,6 +17,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /push", handlePush)
 	mux.HandleFunc("POST /query", handleQuery)

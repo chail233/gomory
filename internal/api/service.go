@@ -43,6 +43,13 @@ func (g *Gomory) Start(ctx context.Context) error {
 	return nil
 }
 
+func (g *Gomory) Close() error {
+	if g.store == nil {
+		return nil
+	}
+	return g.store.Close()
+}
+
 func (g *Gomory) Push(ctx context.Context, history string) error {
 	messages := []openai.ChatCompletionMessageParamUnion{
 		openai.SystemMessage(llm.GetMemoryPrompt),
