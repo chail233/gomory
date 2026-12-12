@@ -4,7 +4,7 @@ Gomory 是一个用 Go 和 SQLite 实现的 Agent 长期记忆原型。它把对
 
 ## 使用方法
 
-需要 Go 1.27（见 [go.mod](go.mod)）。在仓库根目录执行：
+直接使用编译好的程序请参见[上游部署与更新](#上游部署与更新)。从源码运行需要 Go 1.27（见 [go.mod](go.mod)）。在仓库根目录执行：
 
 ```sh
 go run ./cmd/gomory
@@ -75,6 +75,18 @@ if err := service.Push(ctx, "小林使用 Go 编写服务。"); err != nil {
 }
 result, err := service.Query(ctx, `[{"subject":"小林","relation":"使用"}]`)
 ```
+
+### 上游部署与更新
+
+上游应用可以把 Gomory 作为本机子进程管理，部署时无需安装 Go 或 SQLite。
+
+1. 从[最新正式版](https://github.com/chail233/gomory/releases/latest)下载 `gomory-linux-amd64` 或 `gomory-windows-amd64.exe`，用同一版本的 `SHA256SUMS` 核对文件。Linux 下执行 `chmod +x gomory-linux-amd64`。
+2. 将程序放在上游应用的 `bin/` 目录，创建可写的 `data/gomory/` 目录并按上表写入 `config.json`。启动子进程时使用可执行文件的绝对路径，将**工作目录**设为 `data/gomory/`。Gomory 会在这里创建或打开 `gomory.db`。
+3. 启动后向 `http://127.0.0.1:2333/query` 发送请求体为 `[]` 的 POST 请求，收到 HTTP 200 后再转发业务请求。上游退出时一并停止子进程。
+
+上游可从[最新正式版 API](https://api.github.com/repos/chail233/gomory/releases/latest) 读取 `tag_name`，与本地记录的版本比较。发现新版本时，先下载并校验对应平台的文件，再暂停新请求，等在途请求完成后停止旧进程。
+
+备份数据目录并保留旧程序，替换可执行文件后用原工作目录重新启动。就绪检查通过后，记录新版本并恢复请求。若启动失败，停止新进程，恢复旧程序和数据备份后再启动。
 
 ### 测试
 

@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      release-tag: ${{ steps.version.outputs.tag }}
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - name: Identify release tag
+        id: version
+        if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting
+        run: |
+          files=$(gofmt -l cmd internal)
+          if [[ -n "$files" ]]; then
+            echo "Run gofmt -w on these files:"
+            echo "$files"
+            exit 1
+          fi
+
+      - name: Verify dependencies
+        run: |
+          go mod download
+          go mod verify
+
+      - name: Vet and test without external models
+        run: |
+          go vet ./...
+          go test -short -timeout 2m ./...
+
+      - name: Build Linux and Windows binaries
+        run: |
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/gomory-linux-amd64 ./cmd/gomory
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/gomory-windows-amd64.exe ./cmd/gomory
+          cd dist
+          sha256sum gomory-linux-amd64 gomory-windows-amd64.exe > SHA256SUMS
+
+      - name: Upload binaries and checksums
+        uses: actions/upload-artifact@v7
+        with:
+          name: gomory-${{ github.sha }}
+          path: |
+            dist/gomory-linux-amd64
+            dist/gomory-windows-amd64.exe
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: check-and-build
+    if: needs.check-and-build.outputs.release-tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: gomory-${{ github.sha }}
+          path: dist
+
+      - name: Verify checksums
+        working-directory: dist
+        run: sha256sum --check SHA256SUMS
+
+      - name: Publish GitHub Release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check-and-build.outputs.release-tag }}
+        run: |
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $TAG no longer points to the tested commit."
+            exit 1
+          fi
+          flags=()
+          if [[ "$TAG" == *-* ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$TAG" --generate-notes "${flags[@]}" \
+            gomory-linux-amd64 gomory-windows-amd64.exe SHA256SUMS
