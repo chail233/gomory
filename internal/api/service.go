@@ -10,18 +10,36 @@ import (
 	"gomory/internal/memory"
 	"gomory/internal/storage/sqlite"
 	"log"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/openai/openai-go/v3"
 )
 
+const DefaultDataDir = "."
+
 func (g *Gomory) Start(ctx context.Context) error {
-	config, err := LoadConfig()
+	return g.StartWithPaths(ctx, DefaultConfigPath, DefaultDataDir)
+}
+
+func (g *Gomory) StartWithPaths(ctx context.Context, configPath, dataDir string) error {
+	config, err := loadConfig(configPath)
 	if err != nil {
 		return err
 	}
 
-	db, err := sql.Open("sqlite", "file:gomory.db?_pragma=foreign_keys(1)")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return err
+	}
+	dsn := url.URL{
+		Scheme:   "file",
+		OmitHost: true,
+		Path:     filepath.ToSlash(filepath.Join(dataDir, "gomory.db")),
+		RawQuery: "_pragma=foreign_keys(1)",
+	}
+	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return err
 	}

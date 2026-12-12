@@ -10,7 +10,19 @@ Gomory 是一个用 Go 和 SQLite 实现的 Agent 长期记忆原型。它把对
 go run ./cmd/gomory
 ```
 
-首次运行会在当前目录生成 `config.json`，填好后再次运行即可。
+启动时可以分别指定端口、配置文件和数据目录。
+
+```sh
+go run ./cmd/gomory --port 8080 --config ./settings/gomory.json --data-dir ./data/gomory
+```
+
+| 参数 | 默认值 | 用途 |
+| --- | --- | --- |
+| `--port` | `2333` | 本机 HTTP 端口，范围为 1–65535 |
+| `--config` | `./config.json` | JSON 配置文件路径 |
+| `--data-dir` 或 `--data` | `.` | 存放 `gomory.db` 的目录，缺失时自动创建 |
+
+相对路径以启动时的工作目录为准。指定数据目录不会改变配置文件位置。配置文件不存在时，程序会创建父目录和配置模板，然后退出。填好以下字段后用相同参数再次启动即可。
 
 | 字段 | 填写内容 |
 | --- | --- |
@@ -18,7 +30,7 @@ go run ./cmd/gomory
 | `api_key` | 该服务的 API Key |
 | `model` | 模型名称 |
 
-服务监听 `127.0.0.1:2333`，提供两个接口。
+服务仅监听本机，默认地址为 `127.0.0.1:2333`，提供两个接口。
 
 | 接口 | 请求体 | 响应 |
 | --- | --- | --- |
@@ -81,12 +93,12 @@ result, err := service.Query(ctx, `[{"subject":"小林","relation":"使用"}]`)
 上游应用可以把 Gomory 作为本机子进程管理，部署时无需安装 Go 或 SQLite。
 
 1. 从[最新正式版](https://github.com/chail233/gomory/releases/latest)下载 `gomory-linux-amd64` 或 `gomory-windows-amd64.exe`，用同一版本的 `SHA256SUMS` 核对文件。Linux 下执行 `chmod +x gomory-linux-amd64`。
-2. 将程序放在上游应用的 `bin/` 目录，创建可写的 `data/gomory/` 目录并按上表写入 `config.json`。启动子进程时使用可执行文件的绝对路径，将**工作目录**设为 `data/gomory/`。Gomory 会在这里创建或打开 `gomory.db`。
-3. 启动后向 `http://127.0.0.1:2333/query` 发送请求体为 `[]` 的 POST 请求，收到 HTTP 200 后再转发业务请求。上游退出时一并停止子进程。
+2. 将程序放在上游应用的 `bin/` 目录，按上表准备配置文件。启动子进程时，建议通过 `--config` 和 `--data-dir` 传入绝对路径。接入已有数据库时，指定原 `gomory.db` 所在目录。
+3. 向 `http://127.0.0.1:<端口>/query` 发送请求体为 `[]` 的 POST 请求，收到 HTTP 200 后再转发业务请求。上游退出时一并停止子进程。
 
 上游可从[最新正式版 API](https://api.github.com/repos/chail233/gomory/releases/latest) 读取 `tag_name`，与本地记录的版本比较。发现新版本时，先下载并校验对应平台的文件，再暂停新请求，等在途请求完成后停止旧进程。
 
-备份数据目录并保留旧程序，替换可执行文件后用原工作目录重新启动。就绪检查通过后，记录新版本并恢复请求。若启动失败，停止新进程，恢复旧程序和数据备份后再启动。
+备份配置文件和数据目录并保留旧程序，替换可执行文件后沿用原启动参数和工作目录。就绪检查通过后，记录新版本并恢复请求。若启动失败，停止新进程，恢复旧程序和备份后再启动。
 
 ### 测试
 

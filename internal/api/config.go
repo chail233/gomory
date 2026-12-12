@@ -5,14 +5,15 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 )
 
-const configPath = "config.json"
+const DefaultConfigPath = "config.json"
 
 var configLoadMu sync.Mutex
 
-var ErrConfigCreated = errors.New("config: created config.json. Fill in base_url, api_key and model")
+var ErrConfigCreated = errors.New("config: created configuration file. Fill in base_url, api_key and model")
 
 type Config struct {
 	BaseURL string `json:"base_url"`
@@ -20,13 +21,13 @@ type Config struct {
 	Model   string `json:"model"`
 }
 
-func LoadConfig() (Config, error) {
+func loadConfig(configPath string) (Config, error) {
 	configLoadMu.Lock()
 	defer configLoadMu.Unlock()
 
 	configByte, err := os.ReadFile(configPath)
 	if errors.Is(err, os.ErrNotExist) {
-		err = createEmptyConfig()
+		err = createEmptyConfig(configPath)
 		if err == nil {
 			return Config{}, ErrConfigCreated
 		}
@@ -54,12 +55,15 @@ func LoadConfig() (Config, error) {
 	return config, nil
 }
 
-func createEmptyConfig() error {
+func createEmptyConfig(configPath string) error {
 	configByte, err := json.Marshal(Config{}, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}
 
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		return err
+	}
 	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
