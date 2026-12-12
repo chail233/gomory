@@ -66,12 +66,12 @@ POST /query
 ctx := context.Background()
 service := api.NewGomoryService()
 if err := service.Start(ctx); err != nil {
-    log.Fatal(err)
+    log.Fatalf("Gomory startup failed (%T)", err)
 }
 defer service.Close()
 
 if err := service.Push(ctx, "小林使用 Go 编写服务。"); err != nil {
-    log.Fatal(err)
+    log.Fatalf("Push failed (%T)", err)
 }
 result, err := service.Query(ctx, `[{"subject":"小林","relation":"使用"}]`)
 ```

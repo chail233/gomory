@@ -210,13 +210,13 @@ func mergeGroupProblem(group []graph.Entity, candidates, seen map[graph.Entity]s
 			return "contains an empty name"
 		}
 		if _, ok := candidates[entity]; !ok {
-			return fmt.Sprintf("contains unknown candidate %q", entity)
+			return "contains an unknown candidate"
 		}
 		if _, ok := inGroup[entity]; ok {
-			return fmt.Sprintf("repeats %q", entity)
+			return "contains a duplicate name"
 		}
 		if _, ok := seen[entity]; ok {
-			return fmt.Sprintf("%q already appears in an earlier group", entity)
+			return "contains a name from an earlier group"
 		}
 		inGroup[entity] = struct{}{}
 	}

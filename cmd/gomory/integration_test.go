@@ -67,7 +67,7 @@ type testPoint struct {
 
 var testPoints = []testPoint{
 	{
-		Name:  "更新：不再使用 Go",
+		Name:  "更新使用关系",
 		Query: []api.QueryInput{{Subject: "小林", Object: "Go"}},
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"不再使用", "曾使用"}, Object: "Go"},
@@ -77,7 +77,7 @@ var testPoints = []testPoint{
 		},
 	},
 	{
-		Name:  "更新：不再喜欢 SQLite",
+		Name:  "更新偏好关系",
 		Query: []api.QueryInput{{Subject: "小林", Object: "SQLite"}},
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"不喜欢", "讨厌"}, Object: "SQLite"},
@@ -87,28 +87,28 @@ var testPoints = []testPoint{
 		},
 	},
 	{
-		Name:  "主语+关系：现在使用 Rust",
+		Name:  "主语+关系：使用",
 		Query: []api.QueryInput{{Subject: "小林", Relation: "使用"}},
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"使用"}, Object: "Rust"},
 		},
 	},
 	{
-		Name:  "主语+关系：任职于星海科技",
+		Name:  "主语+关系：任职",
 		Query: []api.QueryInput{{Subject: "小林", Relation: "任职于"}},
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"任职于"}, Object: "星海科技"},
 		},
 	},
 	{
-		Name:  "宾语+关系：星海科技任职的人",
+		Name:  "宾语+关系：任职",
 		Query: []api.QueryInput{{Object: "星海科技", Relation: "任职于"}},
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"任职于"}, Object: "星海科技"},
 		},
 	},
 	{
-		Name:  "合并：用简称星海查到规范节点",
+		Name:  "合并：用简称查到规范节点",
 		Query: []api.QueryInput{{Object: "星海"}},
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"任职于"}, Object: "星海科技"},
@@ -119,21 +119,21 @@ var testPoints = []testPoint{
 		},
 	},
 	{
-		Name:  "主语+关系：负责平台组",
+		Name:  "主语+关系：职责",
 		Query: []api.QueryInput{{Subject: "小林", Relation: "负责"}},
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"负责"}, Object: "平台组"},
 		},
 	},
 	{
-		Name:  "主语+关系：汇报给老周",
+		Name:  "主语+关系：汇报对象",
 		Query: []api.QueryInput{{Subject: "小林", Relation: "汇报给"}},
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"汇报给"}, Object: "老周"},
 		},
 	},
 	{
-		Name:  "主语+宾语：已迁居成都",
+		Name:  "主语+宾语：迁居",
 		Query: []api.QueryInput{{Subject: "小林", Object: "成都"}},
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"居住于", "迁居至"}, Object: "成都"},
@@ -145,7 +145,7 @@ var testPoints = []testPoint{
 		WantEmpty: true,
 	},
 	{
-		Name:  "主语全量：小林的全部出边",
+		Name:  "主语全量：全部出边",
 		Query: []api.QueryInput{{Subject: "小林"}},
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"不再使用", "曾使用"}, Object: "Go"},
@@ -192,8 +192,8 @@ func TestConversationEndToEnd(t *testing.T) {
 	server := startServer(t, ctx)
 
 	for i, segment := range conversation {
-		body := post(t, ctx, server.URL+"/push", segment)
-		t.Logf("push 第 %d 段完成: %s", i+1, strings.TrimSpace(string(body)))
+		post(t, ctx, server.URL+"/push", segment)
+		t.Logf("push 第 %d 段完成", i+1)
 	}
 
 	var total float64
@@ -204,9 +204,6 @@ func TestConversationEndToEnd(t *testing.T) {
 		total += score
 
 		t.Logf("[%.2f] %s（命中 %d/%d，误报 %d）", score, point.Name, hits, len(point.Want), violations)
-		for _, mem := range result.Memories {
-			t.Logf("    %s -[%s]-> %s（原文 %d）", mem.Subject, mem.Relation, mem.Object, mem.SourceMessageID)
-		}
 	}
 
 	average := total / float64(len(testPoints))
@@ -224,12 +221,12 @@ func prepareWorkDir(t *testing.T) {
 		t.Skip("跳过集成测试：仓库根目录缺少 config.json")
 	}
 	if err != nil {
-		t.Fatalf("读取 config.json 失败: %v", err)
+		t.Fatalf("读取 config.json 失败 (%T)", err)
 	}
 
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), config, 0o600); err != nil {
-		t.Fatalf("准备测试目录失败: %v", err)
+		t.Fatalf("准备测试目录失败 (%T)", err)
 	}
 	t.Chdir(dir)
 }
@@ -239,13 +236,13 @@ func startServer(t *testing.T, ctx context.Context) *httptest.Server {
 
 	gomory = api.NewGomoryService()
 	if err := gomory.Start(ctx); err != nil {
-		t.Fatalf("启动 Gomory 失败: %v", err)
+		t.Fatalf("启动 Gomory 失败 (%T)", err)
 	}
 	// 先登记关闭数据库，再登记关闭服务：清理按后进先出执行，
 	// 这样先停掉服务再释放 gomory.db，临时目录才能删干净。
 	t.Cleanup(func() {
 		if err := gomory.Close(); err != nil {
-			t.Errorf("关闭 Gomory 失败: %v", err)
+			t.Errorf("关闭 Gomory 失败 (%T)", err)
 		}
 	})
 
@@ -263,20 +260,20 @@ func post(t *testing.T, ctx context.Context, url, body string) []byte {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
 	if err != nil {
-		t.Fatalf("构造请求失败: %v", err)
+		t.Fatalf("构造请求失败 (%T)", err)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("请求 %s 失败: %v", url, err)
+		t.Fatalf("请求失败 (%T)", err)
 	}
 	defer resp.Body.Close()
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatalf("读取响应失败: %v", err)
+		t.Fatalf("读取响应失败 (%T)", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("请求 %s 返回 %d: %s", url, resp.StatusCode, data)
+		t.Fatalf("请求返回 HTTP %d", resp.StatusCode)
 	}
 	return data
 }
@@ -286,13 +283,13 @@ func query(t *testing.T, ctx context.Context, url string, point testPoint) query
 
 	body, err := json.Marshal(point.Query)
 	if err != nil {
-		t.Fatalf("编码测试点 %q 的查询条件失败: %v", point.Name, err)
+		t.Fatalf("编码测试点 %q 的查询条件失败 (%T)", point.Name, err)
 	}
 	data := post(t, ctx, url, string(body))
 
 	var result queryResult
 	if err := json.Unmarshal(data, &result); err != nil {
-		t.Fatalf("解码测试点 %q 的结果失败: %v\n原始响应: %s", point.Name, err, data)
+		t.Fatalf("解码测试点 %q 的结果失败 (%T)", point.Name, err)
 	}
 	return result
 }
@@ -312,12 +309,10 @@ func checkResult(t *testing.T, point testPoint, result queryResult) {
 	}
 	for _, mem := range result.Memories {
 		if _, ok := messageIDs[mem.SourceMessageID]; !ok {
-			t.Errorf("测试点 %q 的记忆 %s-[%s]->%s 找不到原文 %d",
-				point.Name, mem.Subject, mem.Relation, mem.Object, mem.SourceMessageID)
+			t.Errorf("测试点 %q 的记忆找不到对应原文", point.Name)
 		}
 		if mem.Time <= 0 {
-			t.Errorf("测试点 %q 的记忆 %s-[%s]->%s 时间为 %d",
-				point.Name, mem.Subject, mem.Relation, mem.Object, mem.Time)
+			t.Errorf("测试点 %q 的记忆时间无效", point.Name)
 		}
 	}
 }

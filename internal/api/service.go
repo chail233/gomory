@@ -74,7 +74,7 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 			continue
 		}
 		if !memory.InRelations(mem.Relation) {
-			log.Println("relation not in relations:", mem.Relation)
+			log.Println("Skip memory: unsupported relation")
 			continue
 		}
 		newMemories = append(newMemories, memory.Memory{Subject: subject, Relation: mem.Relation, Object: object})
@@ -115,11 +115,11 @@ func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {
 		hasRelation := queryInput.Relation != ""
 		hasObject := queryInput.Object != ""
 		if (hasSubject && hasRelation && hasObject) || (!hasSubject && !hasObject) {
-			log.Printf("Skip query: %v", queryInput)
+			log.Printf("Skip query %d: invalid field combination", i+1)
 			continue
 		}
 		if hasRelation && !memory.InRelations(queryInput.Relation) {
-			log.Printf("Skip query: %v", queryInput)
+			log.Printf("Skip query %d: unsupported relation", i+1)
 			continue
 		}
 

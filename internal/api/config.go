@@ -12,6 +12,8 @@ const configPath = "config.json"
 
 var configLoadMu sync.Mutex
 
+var ErrConfigCreated = errors.New("config: created config.json. Fill in base_url, api_key and model")
+
 type Config struct {
 	BaseURL string `json:"base_url"`
 	APIKey  string `json:"api_key"`
@@ -26,7 +28,7 @@ func LoadConfig() (Config, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		err = createEmptyConfig()
 		if err == nil {
-			return Config{}, errors.New("config: created config.json. Fill in base_url, api_key and model")
+			return Config{}, ErrConfigCreated
 		}
 		if errors.Is(err, os.ErrExist) {
 			configByte, err = os.ReadFile(configPath)

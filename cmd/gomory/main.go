@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"gomory/internal/api"
 	"log"
 	"net/http"
@@ -14,8 +15,11 @@ var gomory *api.Gomory
 func main() {
 	gomory = api.NewGomoryService()
 	err := gomory.Start(context.Background())
+	if errors.Is(err, api.ErrConfigCreated) {
+		log.Fatal(api.ErrConfigCreated)
+	}
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("Gomory startup failed (%T). Check config.json and database access.", err)
 	}
 
 	mux := http.NewServeMux()
@@ -24,6 +28,6 @@ func main() {
 	log.Printf("Server started at %s\n", addr)
 	err = http.ListenAndServe(addr, mux)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("HTTP server failed (%T)", err)
 	}
 }
