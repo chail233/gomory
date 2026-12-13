@@ -121,6 +121,12 @@ func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {
 	if err != nil {
 		return QueryOutput{}, err
 	}
+	tx, err := g.store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return QueryOutput{}, err
+	}
+	defer tx.Rollback()
+
 	res := QueryOutput{Memories: []memory.Memory{}}
 	seenSourceIDs := make(map[int]struct{})
 	var sourceIDs []int
@@ -141,15 +147,15 @@ func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {
 		var err error
 		switch {
 		case hasSubject && hasObject:
-			matches, err = memory.QueryBetween(g.store, ctx, queryInput.Subject, queryInput.Object)
+			matches, err = memory.QueryBetween(tx, ctx, queryInput.Subject, queryInput.Object)
 		case hasSubject && hasRelation:
-			matches, err = memory.QueryObject(g.store, ctx, queryInput.Subject, queryInput.Relation)
+			matches, err = memory.QueryObject(tx, ctx, queryInput.Subject, queryInput.Relation)
 		case hasObject && hasRelation:
-			matches, err = memory.QuerySubject(g.store, ctx, queryInput.Object, queryInput.Relation)
+			matches, err = memory.QuerySubject(tx, ctx, queryInput.Object, queryInput.Relation)
 		case hasSubject:
-			matches, err = memory.QueryOutgoing(g.store, ctx, queryInput.Subject)
+			matches, err = memory.QueryOutgoing(tx, ctx, queryInput.Subject)
 		default:
-			matches, err = memory.QueryIncoming(g.store, ctx, queryInput.Object)
+			matches, err = memory.QueryIncoming(tx, ctx, queryInput.Object)
 		}
 		if err != nil {
 			return QueryOutput{}, fmt.Errorf("query %d: %w", i+1, err)
@@ -163,9 +169,12 @@ func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {
 		}
 	}
 
-	messages, err := memory.QuerySourceMessages(g.store, ctx, sourceIDs)
+	messages, err := memory.QuerySourceMessages(tx, ctx, sourceIDs)
 	if err != nil {
 		return QueryOutput{}, fmt.Errorf("query source messages: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return QueryOutput{}, err
 	}
 	res.Messages = make([]SourceMessage, 0, len(sourceIDs))
 	for _, id := range sourceIDs {

@@ -6,10 +6,14 @@ import (
 	"errors"
 
 	"gomory/internal/graph"
-	"gomory/internal/storage/sqlite"
 )
 
-func QueryObject(store *sqlite.Store, ctx context.Context, subject graph.Entity, relation graph.Relation) ([]*Memory, error) {
+type memoryReader interface {
+	nodeQuerier
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, relation graph.Relation) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.source_message_id, edge.update_at
 		FROM edge
@@ -45,7 +49,7 @@ func QueryObject(store *sqlite.Store, ctx context.Context, subject graph.Entity,
 	return matches, nil
 }
 
-func QueryOutgoing(store *sqlite.Store, ctx context.Context, subject graph.Entity) ([]*Memory, error) {
+func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at
 		FROM edge
@@ -81,7 +85,7 @@ func QueryOutgoing(store *sqlite.Store, ctx context.Context, subject graph.Entit
 	return matches, nil
 }
 
-func QuerySubject(store *sqlite.Store, ctx context.Context, object graph.Entity, relation graph.Relation) ([]*Memory, error) {
+func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, relation graph.Relation) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.source_message_id, edge.update_at
 		FROM edge
@@ -117,7 +121,7 @@ func QuerySubject(store *sqlite.Store, ctx context.Context, object graph.Entity,
 	return matches, nil
 }
 
-func QueryIncoming(store *sqlite.Store, ctx context.Context, object graph.Entity) ([]*Memory, error) {
+func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at
 		FROM edge
@@ -153,7 +157,7 @@ func QueryIncoming(store *sqlite.Store, ctx context.Context, object graph.Entity
 	return matches, nil
 }
 
-func QueryBetween(store *sqlite.Store, ctx context.Context, subject, object graph.Entity) ([]*Memory, error) {
+func QueryBetween(store memoryReader, ctx context.Context, subject, object graph.Entity) ([]*Memory, error) {
 	const query = `
 		SELECT edge.relation, edge.source_message_id, edge.update_at
 		FROM edge

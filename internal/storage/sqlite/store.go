@@ -53,6 +53,25 @@ func (s *Store) Init(ctx context.Context) error {
 	const createIncomingIndex = `
 		CREATE INDEX IF NOT EXISTS edge_to_idx ON edge (to_id)
 	`
+	const createSourceIndex = `
+		CREATE INDEX IF NOT EXISTS edge_source_message_idx ON edge (source_message_id)
+	`
+	const cleanupOldSource = `
+		BEGIN
+			DELETE FROM source_message
+			WHERE id = OLD.source_message_id
+			  AND NOT EXISTS (SELECT 1 FROM edge WHERE source_message_id = OLD.source_message_id);
+		END
+	`
+	const cleanupAfterDelete = `
+		CREATE TRIGGER IF NOT EXISTS cleanup_source_after_delete
+		AFTER DELETE ON edge
+	` + cleanupOldSource
+	const cleanupAfterUpdate = `
+		CREATE TRIGGER IF NOT EXISTS cleanup_source_after_update
+		AFTER UPDATE OF source_message_id ON edge
+		WHEN OLD.source_message_id <> NEW.source_message_id
+	` + cleanupOldSource
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -63,11 +82,13 @@ func (s *Store) Init(ctx context.Context) error {
 	for _, statement := range []string{
 		createNode, createSourceMessage, createEdge, createNodeAlias,
 		createAliasIndex, createOutgoingIndex, createIncomingIndex,
+		createSourceIndex, cleanupAfterDelete, cleanupAfterUpdate,
 	} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return err
 		}
 	}
+
 	if err := tx.Commit(); err != nil {
 		return err
 	}

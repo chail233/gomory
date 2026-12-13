@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"gomory/internal/graph"
-	"gomory/internal/storage/sqlite"
 )
 
 type Memory struct {
@@ -46,7 +45,7 @@ func insertSourceMessage(tx *sql.Tx, ctx context.Context, message string) (int, 
 	return int(sourceMessageID), nil
 }
 
-func QuerySourceMessages(store *sqlite.Store, ctx context.Context, sourceMessageIDs []int) (map[int]string, error) {
+func QuerySourceMessages(store memoryReader, ctx context.Context, sourceMessageIDs []int) (map[int]string, error) {
 	messages := make(map[int]string, len(sourceMessageIDs))
 	if len(sourceMessageIDs) == 0 {
 		return messages, nil
