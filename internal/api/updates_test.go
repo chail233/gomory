@@ -51,6 +51,27 @@ func testStore(t *testing.T) *sqlite.Store {
 	return store
 }
 
+func TestQueryMissingNodesIsReadOnly(t *testing.T) {
+	g := &Gomory{store: testStore(t)}
+	if _, err := g.store.Exec("PRAGMA query_only = ON"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := g.Query(t.Context(), `[
+		{"subject":"missing"},
+		{"object":"missing"},
+		{"subject":"missing","relation":"使用"},
+		{"object":"missing","relation":"使用"},
+		{"subject":"missing","object":"B"},
+		{"subject":"A","object":"missing"}
+	]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Memories) != 0 || len(result.Messages) != 0 {
+		t.Fatal("unknown endpoints should return no matches")
+	}
+}
+
 func TestPushMemoryActions(t *testing.T) {
 	model := &scriptedModel{responses: []string{
 		`[{"subject":"A","relation":"喜欢","object":"B"},
@@ -232,8 +253,9 @@ func TestCombinedPlan(t *testing.T) {
 
 func TestMergeOnly(t *testing.T) {
 	g := &Gomory{store: testStore(t), languageClient: &scriptedModel{responses: []string{
-		`[{"subject":"B","relation":"等价于","object":"Beta"}]`,
-		`{"actions":[],"merges":[{"target":"Beta","sources":["B"]}]}`,
+		`[{"subject":"B","relation":"等价于","object":"Beta"},
+		  {"subject":"小贝","relation":"等价于","object":"Beta"}]`,
+		`{"actions":[],"merges":[{"target":"Beta","sources":["B","小贝"]}]}`,
 	}}}
 	if err := g.Push(t.Context(), "alias"); err != nil {
 		t.Fatalf("merge failed (%T)", err)
@@ -242,9 +264,11 @@ func TestMergeOnly(t *testing.T) {
 	if err := g.store.QueryRow("SELECT COUNT(*) FROM source_message").Scan(&count); err != nil || count != 1 {
 		t.Fatal("unexpected source for merge-only plan")
 	}
-	result, err := g.Query(t.Context(), `[{"object":"B"}]`)
-	if err != nil || len(result.Memories) != 3 || result.Memories[0].Object != "Beta" {
-		t.Fatal("incoming edges were not moved")
+	for _, name := range []string{"B", "小贝"} {
+		result, err := g.Query(t.Context(), fmt.Sprintf(`[{"object":%q}]`, name))
+		if err != nil || len(result.Memories) != 3 || result.Memories[0].Object != "Beta" {
+			t.Fatalf("missing incoming edges for alias %q", name)
+		}
 	}
 }
 

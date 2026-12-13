@@ -9,13 +9,12 @@ import (
 	"gomory/internal/graph"
 )
 
-type nodeQueryExecutor interface {
+type nodeQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// queryNodeByName resolves a name or creates a node when the name is unknown.
-func queryNodeByName(ctx context.Context, db nodeQueryExecutor, name graph.Entity) (graph.Node, error) {
+// queryNodeByName returns sql.ErrNoRows if neither a name nor an alias matches.
+func queryNodeByName(ctx context.Context, db nodeQuerier, name graph.Entity) (graph.Node, error) {
 	const query = `
 		WITH candidates AS (
 			SELECT id, entity FROM node WHERE entity = ?
@@ -28,6 +27,23 @@ func queryNodeByName(ctx context.Context, db nodeQueryExecutor, name graph.Entit
 		)
 		SELECT id, entity, COUNT(*) OVER () FROM candidates
 	`
+	var node graph.Node
+	var matches int
+	if err := db.QueryRowContext(ctx, query, name, name).Scan(&node.ID, &node.Entity, &matches); err != nil {
+		return graph.Node{}, err
+	}
+	if matches > 1 {
+		return graph.Node{}, fmt.Errorf("multiple nodes match entity %q", name)
+	}
+	return node, nil
+}
+
+func getOrCreateNode(ctx context.Context, tx *sql.Tx, name graph.Entity) (graph.Node, error) {
+	node, err := queryNodeByName(ctx, tx, name)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return node, err
+	}
+
 	const insertNode = `
 		INSERT INTO node (entity)
 		SELECT ?
@@ -35,21 +51,8 @@ func queryNodeByName(ctx context.Context, db nodeQueryExecutor, name graph.Entit
 		  AND NOT EXISTS (SELECT 1 FROM node_alias WHERE alias = ?)
 	`
 
-	for createIfMissing := true; ; createIfMissing = false {
-		var node graph.Node
-		var matches int
-		err := db.QueryRowContext(ctx, query, name, name).Scan(&node.ID, &node.Entity, &matches)
-		if err == nil {
-			if matches > 1 {
-				return graph.Node{}, fmt.Errorf("multiple nodes match entity %q", name)
-			}
-			return node, nil
-		}
-		if !createIfMissing || !errors.Is(err, sql.ErrNoRows) {
-			return graph.Node{}, err
-		}
-		if _, err := db.ExecContext(ctx, insertNode, name, name, name); err != nil {
-			return graph.Node{}, err
-		}
+	if _, err := tx.ExecContext(ctx, insertNode, name, name, name); err != nil {
+		return graph.Node{}, err
 	}
+	return queryNodeByName(ctx, tx, name)
 }

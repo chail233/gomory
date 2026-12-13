@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 	"time"
@@ -183,7 +184,7 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 	return tx.Commit()
 }
 
-func changeEdge(tx nodeQueryExecutor, ctx context.Context, old StoredEdge, statement string, args ...any) error {
+func changeEdge(tx *sql.Tx, ctx context.Context, old StoredEdge, statement string, args ...any) error {
 	const snapshot = ` WHERE id = ? AND from_id = ? AND to_id = ?
 		AND relation = ? AND update_at = ? AND source_message_id = ?`
 	args = append(args, old.ID, old.FromID, old.ToID, old.Relation, old.Time, old.SourceMessageID)

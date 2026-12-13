@@ -19,7 +19,7 @@ func resolveMerges(ctx context.Context, tx *sql.Tx, groups []EntityMerge) (map[i
 	targets := make(map[int]int)
 	owners := make(map[int]int)
 	for i, group := range groups {
-		target, err := queryNodeByName(ctx, tx, group.Target)
+		target, err := getOrCreateNode(ctx, tx, group.Target)
 		if err != nil {
 			return nil, err
 		}
@@ -28,7 +28,7 @@ func resolveMerges(ctx context.Context, tx *sql.Tx, groups []EntityMerge) (map[i
 		}
 		owners[target.ID] = i
 		for _, name := range group.Sources {
-			source, err := queryNodeByName(ctx, tx, name)
+			source, err := getOrCreateNode(ctx, tx, name)
 			if err != nil {
 				return nil, err
 			}

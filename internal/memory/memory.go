@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 
@@ -17,24 +18,24 @@ type Memory struct {
 	Time            int64 `json:"time"` // Unix seconds, stored as edge.update_at.
 }
 
-func resolveEndpoints(tx nodeQueryExecutor, ctx context.Context, mem Memory) (int, int, error) {
-	subject, err := queryNodeByName(ctx, tx, mem.Subject)
+func resolveEndpoints(tx *sql.Tx, ctx context.Context, mem Memory) (int, int, error) {
+	subject, err := getOrCreateNode(ctx, tx, mem.Subject)
 	if err != nil {
 		return 0, 0, fmt.Errorf("resolve subject: %w", err)
 	}
-	object, err := queryNodeByName(ctx, tx, mem.Object)
+	object, err := getOrCreateNode(ctx, tx, mem.Object)
 	if err != nil {
 		return 0, 0, fmt.Errorf("resolve object: %w", err)
 	}
 	return subject.ID, object.ID, nil
 }
 
-func insertSourceMessage(db nodeQueryExecutor, ctx context.Context, message string) (int, error) {
+func insertSourceMessage(tx *sql.Tx, ctx context.Context, message string) (int, error) {
 	const insertSourceMessage = `
 		INSERT INTO source_message (message)
 		VALUES (?)
 	`
-	result, err := db.ExecContext(ctx, insertSourceMessage, message)
+	result, err := tx.ExecContext(ctx, insertSourceMessage, message)
 	if err != nil {
 		return 0, err
 	}
