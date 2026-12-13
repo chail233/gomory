@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"testing"
+	"time"
 
 	"gomory/internal/memory"
 	"gomory/internal/storage/sqlite"
@@ -69,6 +70,82 @@ func TestQueryMissingNodesIsReadOnly(t *testing.T) {
 	}
 	if len(result.Memories) != 0 || len(result.Messages) != 0 {
 		t.Fatal("unknown endpoints should return no matches")
+	}
+}
+
+type concurrentModel struct {
+	firstPlanning   chan struct{}
+	secondExtracted chan struct{}
+	releaseFirst    chan struct{}
+}
+
+func (m *concurrentModel) CompleteMessages(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion) (string, error) {
+	content := messages[len(messages)-1].OfUser.Content.OfString.Value
+	const facts = `[{"subject":"D","relation":"使用","object":"E"}]`
+	switch content {
+	case "first":
+		return facts, nil
+	case "second":
+		close(m.secondExtracted)
+		return facts, nil
+	}
+
+	var input UpdateInput
+	if err := json.Unmarshal([]byte(content), &input); err != nil {
+		return "", err
+	}
+	if input.History == "first" {
+		close(m.firstPlanning)
+		select {
+		case <-m.releaseFirst:
+			return `{"actions":[{"action":"ADD","subject":"D","relation":"使用","object":"E"}],"merges":[]}`, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	if len(input.RelatedMemories) != 1 || input.RelatedMemories[0].Object != "E" {
+		return "", fmt.Errorf("second plan did not see the first commit")
+	}
+	return `{"actions":[],"merges":[]}`, nil
+}
+
+func TestConcurrentPushPlansAfterPreviousCommit(t *testing.T) {
+	model := &concurrentModel{
+		firstPlanning:   make(chan struct{}),
+		secondExtracted: make(chan struct{}),
+		releaseFirst:    make(chan struct{}),
+	}
+	g := &Gomory{store: testStore(t), languageClient: model}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 2)
+	go func() { done <- g.Push(ctx, "first") }()
+	select {
+	case <-model.firstPlanning:
+	case <-ctx.Done():
+		t.Fatal("first push did not reach planning")
+	}
+	go func() { done <- g.Push(ctx, "second") }()
+	select {
+	case <-model.secondExtracted:
+	case <-ctx.Done():
+		t.Fatal("second extraction blocked during planning")
+	}
+
+	result, err := g.Query(ctx, `[{"subject":"A"}]`)
+	if err != nil || len(result.Memories) != 4 {
+		t.Fatalf("query failed during planning: %v", err)
+	}
+	close(model.releaseFirst)
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("concurrent pushes did not finish")
+		}
 	}
 }
 

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"sync"
+
 	"gomory/internal/graph"
 	"gomory/internal/llm"
 	"gomory/internal/memory"
@@ -12,6 +14,7 @@ import (
 type Gomory struct {
 	languageClient llm.Completer
 	store          *sqlite.Store
+	writeMu        sync.Mutex
 }
 
 type QueryInput struct {

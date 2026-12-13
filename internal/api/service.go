@@ -101,6 +101,13 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 		return nil
 	}
 
+	// Keep the candidate snapshot valid through planning and commit.
+	g.writeMu.Lock()
+	defer g.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	changes, err := g.planChanges(ctx, history, newMemories)
 	if err != nil {
 		return err
