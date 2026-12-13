@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"gomory/internal/graph"
 	"gomory/internal/storage/sqlite"
@@ -20,35 +19,16 @@ type Memory struct {
 	Time            int64 `json:"time"` // Unix seconds, stored as edge.update_at.
 }
 
-func addMemory(tx nodeQueryExecutor, ctx context.Context, mem *Memory) error {
-	const insertFact = `
-		INSERT INTO edge (from_id, to_id, relation, update_at, source_message_id)
-		SELECT ?, ?, ?, ?, ?
-		WHERE NOT EXISTS (
-			SELECT 1 FROM edge WHERE from_id = ? AND relation = ? AND to_id = ?
-		)
-	`
-
+func resolveEndpoints(tx nodeQueryExecutor, ctx context.Context, mem Memory) (int, int, error) {
 	subject, err := queryNodeByName(ctx, tx, mem.Subject)
 	if err != nil {
-		return fmt.Errorf("resolve subject: %w", err)
+		return 0, 0, fmt.Errorf("resolve subject: %w", err)
 	}
 	object, err := queryNodeByName(ctx, tx, mem.Object)
 	if err != nil {
-		return fmt.Errorf("resolve object: %w", err)
+		return 0, 0, fmt.Errorf("resolve object: %w", err)
 	}
-
-	updateAt := mem.Time
-	if updateAt == 0 {
-		updateAt = time.Now().Unix()
-	}
-	if _, err := tx.ExecContext(ctx, insertFact,
-		subject.ID, object.ID, mem.Relation, updateAt, mem.SourceMessageID,
-		subject.ID, mem.Relation, object.ID,
-	); err != nil {
-		return fmt.Errorf("insert fact: %w", err)
-	}
-	return nil
+	return subject.ID, object.ID, nil
 }
 
 func insertSourceMessage(db nodeQueryExecutor, ctx context.Context, message string) (int, error) {

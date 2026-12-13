@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"gomory/internal/graph"
 	"gomory/internal/storage/sqlite"
 )
 
@@ -23,8 +22,14 @@ type UpdateCandidate struct {
 }
 
 type MemoryUpdate struct {
-	Edge     StoredEdge
-	Relation graph.Relation
+	Edge        StoredEdge
+	Replacement Memory
+}
+
+type Changes struct {
+	Additions []Memory
+	Updates   []MemoryUpdate
+	Deletions []StoredEdge
 }
 
 func QueryUpdateCandidates(store *sqlite.Store, ctx context.Context, facts []Memory) ([]UpdateCandidate, error) {
@@ -88,8 +93,8 @@ func QueryUpdateCandidates(store *sqlite.Store, ctx context.Context, facts []Mem
 	return candidates, rows.Err()
 }
 
-func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string, updates []MemoryUpdate, additions []Memory) error {
-	if len(updates) == 0 && len(additions) == 0 {
+func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string, changes Changes) error {
+	if len(changes.Updates)+len(changes.Additions)+len(changes.Deletions) == 0 {
 		return nil
 	}
 	tx, err := store.BeginTx(ctx, nil)
@@ -98,43 +103,95 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 	}
 	defer tx.Rollback()
 
-	sourceID, err := insertSourceMessage(tx, ctx, source)
-	if err != nil {
-		return fmt.Errorf("save memory source: %w", err)
-	}
-	now := time.Now().Unix()
-	for _, update := range updates {
-		if err := updateMemoryEdge(tx, ctx, update, sourceID, now); err != nil {
+	// Compare against the exact snapshot seen by the model, including the source.
+	for _, old := range changes.Deletions {
+		if err := changeEdge(tx, ctx, old, "DELETE FROM edge"); err != nil {
 			return err
 		}
 	}
-	for _, addition := range additions {
-		addition.SourceMessageID = sourceID
-		addition.Time = now
-		if err := addMemory(tx, ctx, &addition); err != nil {
+
+	// Delete-only batches and repeated facts need no new source message.
+	var sourceID int
+	saveSource := func() error {
+		if sourceID != 0 {
+			return nil
+		}
+		id, err := insertSourceMessage(tx, ctx, source)
+		if err != nil {
+			return fmt.Errorf("save memory source: %w", err)
+		}
+		sourceID = id
+		return nil
+	}
+	now := time.Now().Unix()
+	for _, update := range changes.Updates {
+		fact := update.Replacement
+		from, to, err := resolveEndpoints(tx, ctx, fact)
+		if err != nil {
+			return err
+		}
+		if from == update.Edge.FromID && to == update.Edge.ToID && fact.Relation == update.Edge.Relation {
+			return fmt.Errorf("update for edge %d repeats its existing fact", update.Edge.ID)
+		}
+		if err := saveSource(); err != nil {
+			return err
+		}
+		const replace = `UPDATE edge SET from_id = ?, to_id = ?, relation = ?, update_at = ?, source_message_id = ?`
+		if err := changeEdge(tx, ctx, update.Edge, replace, from, to, fact.Relation, now, sourceID); err != nil {
+			return err
+		}
+	}
+
+	// Check final endpoints after all moves so two edges can exchange targets.
+	for _, update := range changes.Updates {
+		const collision = `SELECT EXISTS (
+			SELECT 1 FROM edge a JOIN edge b
+			  ON a.from_id = b.from_id AND a.to_id = b.to_id AND a.relation = b.relation
+			WHERE a.id = ? AND a.id != b.id
+		)`
+		var duplicate bool
+		if err := tx.QueryRowContext(ctx, collision, update.Edge.ID).Scan(&duplicate); err != nil {
+			return err
+		}
+		if duplicate {
+			return fmt.Errorf("update for edge %d duplicates an existing fact", update.Edge.ID)
+		}
+	}
+	for _, fact := range changes.Additions {
+		from, to, err := resolveEndpoints(tx, ctx, fact)
+		if err != nil {
+			return err
+		}
+		const exists = `SELECT EXISTS (SELECT 1 FROM edge WHERE from_id = ? AND to_id = ? AND relation = ?)`
+		var duplicate bool
+		if err := tx.QueryRowContext(ctx, exists, from, to, fact.Relation).Scan(&duplicate); err != nil {
+			return err
+		}
+		if duplicate {
+			continue
+		}
+		if err := saveSource(); err != nil {
+			return err
+		}
+		const insert = `INSERT INTO edge (from_id, to_id, relation, update_at, source_message_id) VALUES (?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, insert, from, to, fact.Relation, now, sourceID); err != nil {
 			return fmt.Errorf("add memory: %w", err)
 		}
 	}
 	return tx.Commit()
 }
 
-func updateMemoryEdge(tx nodeQueryExecutor, ctx context.Context, update MemoryUpdate, sourceID int, now int64) error {
-	const query = `
-		UPDATE edge
-		SET relation = ?, update_at = ?, source_message_id = ?
-		WHERE id = ? AND from_id = ? AND to_id = ?
-		  AND relation = ? AND update_at = ? AND source_message_id = ?
-	`
-
-	old := update.Edge
-	result, err := tx.ExecContext(ctx, query, update.Relation, now, sourceID,
-		old.ID, old.FromID, old.ToID, old.Relation, old.Time, old.SourceMessageID)
+func changeEdge(tx nodeQueryExecutor, ctx context.Context, old StoredEdge, statement string, args ...any) error {
+	const snapshot = ` WHERE id = ? AND from_id = ? AND to_id = ?
+		AND relation = ? AND update_at = ? AND source_message_id = ?`
+	args = append(args, old.ID, old.FromID, old.ToID, old.Relation, old.Time, old.SourceMessageID)
+	result, err := tx.ExecContext(ctx, statement+snapshot, args...)
 	if err != nil {
-		return fmt.Errorf("update edge %d: %w", old.ID, err)
+		return fmt.Errorf("change edge %d: %w", old.ID, err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("check updated edge %d: %w", old.ID, err)
+		return fmt.Errorf("check changed edge %d: %w", old.ID, err)
 	}
 	if affected != 1 {
 		return fmt.Errorf("edge %d changed while planning the memory update", old.ID)

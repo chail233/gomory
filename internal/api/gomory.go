@@ -30,24 +30,23 @@ type QueryOutput struct {
 	Messages []SourceMessage `json:"messages"`
 }
 
-type ExistingMemoryFact struct {
-	EdgeID int `json:"edge_id"`
-	memory.Memory
+// MemoryFact contains only the model-facing triple and an optional candidate ID.
+type MemoryFact struct {
+	EdgeID   *int           `json:"edge_id,omitempty"`
+	Subject  graph.Entity   `json:"subject,omitempty"`
+	Relation graph.Relation `json:"relation,omitempty"`
+	Object   graph.Entity   `json:"object,omitempty"`
 }
 
 type UpdateInput struct {
-	ExistingMemories []ExistingMemoryFact `json:"existing_memories"`
-	NewMemories      []memory.Memory      `json:"new_memories"`
+	History          string       `json:"history"`
+	ExistingMemories []MemoryFact `json:"existing_memories"`
+	NewMemories      []MemoryFact `json:"new_memories"`
 }
 
-type UpdateChoice struct {
-	OldEdgeID    int `json:"old_edge_id"`
-	NewFactIndex int `json:"new_fact_index"`
-}
-
-type UpdateOutput struct {
-	Updates          []UpdateChoice `json:"updates"`
-	DiscardedIndices []int          `json:"discarded_indices"`
+type MemoryAction struct {
+	Action string `json:"action"`
+	MemoryFact
 }
 
 func NewGomoryService() *Gomory {

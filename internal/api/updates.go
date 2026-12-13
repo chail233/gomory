@@ -4,123 +4,127 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"gomory/internal/graph"
 	"log"
 	"strings"
 
+	"gomory/internal/graph"
 	"gomory/internal/llm"
 	"gomory/internal/memory"
 
 	"github.com/openai/openai-go/v3"
 )
 
-func (g *Gomory) planUpdates(ctx context.Context, newMemories []memory.Memory) ([]memory.MemoryUpdate, []memory.Memory, error) {
+func (g *Gomory) planUpdates(ctx context.Context, history string, newMemories []memory.Memory) (memory.Changes, error) {
 	candidates, err := memory.QueryUpdateCandidates(g.store, ctx, newMemories)
 	if err != nil {
-		return nil, nil, fmt.Errorf("query memory update candidates: %w", err)
+		return memory.Changes{}, fmt.Errorf("query memory update candidates: %w", err)
 	}
-	input := UpdateInput{NewMemories: newMemories}
+	input := UpdateInput{History: history, NewMemories: make([]MemoryFact, len(newMemories))}
+	for i, fact := range newMemories {
+		input.NewMemories[i] = MemoryFact{Subject: fact.Subject, Relation: fact.Relation, Object: fact.Object}
+	}
 	edgesByID := make(map[int]memory.StoredEdge, len(candidates))
-	edgesByFact := make([]map[int]struct{}, len(newMemories))
 	for _, candidate := range candidates {
 		edge := candidate.Edge
-		index := candidate.NewFactIndex
-		input.NewMemories[index].Subject = edge.Subject
-		input.NewMemories[index].Object = edge.Object
-		if edgesByFact[index] == nil {
-			edgesByFact[index] = make(map[int]struct{})
-		}
-		edgesByFact[index][edge.ID] = struct{}{}
+		fact := &input.NewMemories[candidate.NewFactIndex]
+		fact.Subject, fact.Object = edge.Subject, edge.Object
 		if _, seen := edgesByID[edge.ID]; !seen {
 			edgesByID[edge.ID] = edge
-			input.ExistingMemories = append(input.ExistingMemories, ExistingMemoryFact{EdgeID: edge.ID, Memory: edge.Memory})
+			input.ExistingMemories = append(input.ExistingMemories, MemoryFact{
+				EdgeID: &edge.ID, Subject: edge.Subject, Relation: edge.Relation, Object: edge.Object,
+			})
 		}
 	}
 
 	payload, err := json.Marshal(input)
 	if err != nil {
-		return nil, nil, fmt.Errorf("encode memory update input: %w", err)
+		return memory.Changes{}, fmt.Errorf("encode memory update input: %w", err)
 	}
 	response, err := g.languageClient.CompleteMessages(ctx, []openai.ChatCompletionMessageParamUnion{
 		openai.SystemMessage(llm.GetUpdatePrompt),
+		openai.SystemMessage(memory.GetRelations()),
 		openai.UserMessage(string(payload)),
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("request memory updates: %w", err)
+		return memory.Changes{}, fmt.Errorf("request memory updates: %w", err)
 	}
-	output, err := decodeMemoryUpdateOutput(response)
-	if err != nil {
-		return nil, nil, fmt.Errorf("decode memory updates: %w", err)
-	}
-
-	discarded := make([]bool, len(input.NewMemories))
-	for _, index := range output.DiscardedIndices {
-		if index < 0 || index >= len(discarded) {
-			return nil, nil, fmt.Errorf("discarded memory index %d is out of range", index)
-		}
-		discarded[index] = true
-	}
-
-	updates := make([]memory.MemoryUpdate, 0, len(output.Updates))
-	for _, choice := range output.Updates {
-		index := choice.NewFactIndex
-		if index < 0 || index >= len(input.NewMemories) {
-			return nil, nil, fmt.Errorf("update memory index %d is out of range", index)
-		}
-		edge, available := edgesByID[choice.OldEdgeID]
-		_, sameEndpoints := edgesByFact[index][choice.OldEdgeID]
-		if !available || !sameEndpoints {
-			return nil, nil, fmt.Errorf("edge %d is not an update candidate for new memory %d", choice.OldEdgeID, index)
-		}
-		relation := input.NewMemories[index].Relation
-		if edge.Relation == relation {
-			return nil, nil, fmt.Errorf("update for edge %d repeats its existing relation", edge.ID)
-		}
-		updates = append(updates, memory.MemoryUpdate{Edge: edge, Relation: relation})
-		delete(edgesByID, edge.ID)
-		discarded[index] = true
-	}
-
-	additions := make([]memory.Memory, 0, len(input.NewMemories))
-	for index, fact := range input.NewMemories {
-		if !discarded[index] {
-			additions = append(additions, fact)
-		}
-	}
-	return updates, additions, nil
+	return decodeMemoryActions(response, input, edgesByID)
 }
 
-func decodeMemoryUpdateOutput(response string) (UpdateOutput, error) {
-	var decoded struct {
-		Updates []struct {
-			OldEdgeID    *int `json:"old_edge_id"`
-			NewFactIndex *int `json:"new_fact_index"`
-		} `json:"updates"`
-		DiscardedIndices []*int `json:"discarded_indices"`
+func decodeMemoryActions(response string, input UpdateInput, candidates map[int]memory.StoredEdge) (memory.Changes, error) {
+	var actions []MemoryAction
+	if err := json.Unmarshal([]byte(response), &actions, json.RejectUnknownMembers(true)); err != nil {
+		return memory.Changes{}, fmt.Errorf("decode memory actions: %w", err)
 	}
-	if err := json.Unmarshal([]byte(response), &decoded, json.RejectUnknownMembers(true)); err != nil {
-		return UpdateOutput{}, err
-	}
-	if decoded.Updates == nil || decoded.DiscardedIndices == nil {
-		return UpdateOutput{}, fmt.Errorf("updates and discarded_indices must both be arrays")
+	if actions == nil {
+		return memory.Changes{}, fmt.Errorf("expected a memory action array")
 	}
 
-	var output UpdateOutput
-	for _, choice := range decoded.Updates {
-		if choice.OldEdgeID == nil || choice.NewFactIndex == nil {
-			return UpdateOutput{}, fmt.Errorf("each update needs an old_edge_id and a new_fact_index")
-		}
-		output.Updates = append(output.Updates, UpdateChoice{
-			OldEdgeID: *choice.OldEdgeID, NewFactIndex: *choice.NewFactIndex,
-		})
+	names := make(map[graph.Entity]bool)
+	for _, fact := range input.NewMemories {
+		names[fact.Subject], names[fact.Object] = true, true
 	}
-	for _, index := range decoded.DiscardedIndices {
-		if index == nil {
-			return UpdateOutput{}, fmt.Errorf("discarded_indices must contain integers")
-		}
-		output.DiscardedIndices = append(output.DiscardedIndices, *index)
+	for _, edge := range candidates {
+		names[edge.Subject], names[edge.Object] = true, true
 	}
-	return output, nil
+	known := func(name graph.Entity) bool {
+		return name != "" && (names[name] || strings.Contains(input.History, string(name)))
+	}
+
+	var changes memory.Changes
+	seen := make(map[int]bool)
+	targets := make(map[memory.Memory]bool)
+	for i, action := range actions {
+		var edge memory.StoredEdge
+		if action.EdgeID != nil {
+			id := *action.EdgeID
+			var ok bool
+			edge, ok = candidates[id]
+			if !ok || seen[id] {
+				return memory.Changes{}, fmt.Errorf("action %d: unknown or repeated candidate", i)
+			}
+			seen[id] = true
+		}
+		switch action.Action {
+		case "ADD", "UPDATE":
+			if action.Action == "ADD" && action.EdgeID != nil {
+				return memory.Changes{}, fmt.Errorf("action %d: ADD cannot specify an edge ID", i)
+			}
+			if action.Action == "UPDATE" && action.EdgeID == nil {
+				return memory.Changes{}, fmt.Errorf("action %d: missing update target", i)
+			}
+			fact := memory.Memory{
+				Subject:  graph.Entity(strings.TrimSpace(string(action.Subject))),
+				Relation: action.Relation,
+				Object:   graph.Entity(strings.TrimSpace(string(action.Object))),
+			}
+			if !known(fact.Subject) || !known(fact.Object) || !memory.InRelations(fact.Relation) {
+				return memory.Changes{}, fmt.Errorf("action %d: invalid triple or unknown entity", i)
+			}
+			if targets[fact] {
+				return memory.Changes{}, fmt.Errorf("action %d: duplicate target triple", i)
+			}
+			targets[fact] = true
+			if action.Action == "ADD" {
+				changes.Additions = append(changes.Additions, fact)
+			} else {
+				changes.Updates = append(changes.Updates, memory.MemoryUpdate{Edge: edge, Replacement: fact})
+			}
+		case "DELETE", "IGNORE":
+			if action.Subject != "" || action.Relation != "" || action.Object != "" {
+				return memory.Changes{}, fmt.Errorf("action %d: unexpected triple", i)
+			}
+			if action.Action == "DELETE" {
+				if action.EdgeID == nil {
+					return memory.Changes{}, fmt.Errorf("action %d: missing deletion target", i)
+				}
+				changes.Deletions = append(changes.Deletions, edge)
+			}
+		default:
+			return memory.Changes{}, fmt.Errorf("action %d: unsupported memory action", i)
+		}
+	}
+	return changes, nil
 }
 
 func (g *Gomory) mergeRelatedEntities(ctx context.Context, history string, pendingEntities []graph.Entity) error {

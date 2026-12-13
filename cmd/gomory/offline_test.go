@@ -47,7 +47,7 @@ func TestPushAndQueryOffline(t *testing.T) {
 			content = `[{"subject":"小林","relation":"使用","object":"Go"},
 				{"subject":"小林","relation":"PRIVATE_RELATION","object":"Go"}]`
 		case llm.GetUpdatePrompt:
-			content = `{"updates":[],"discarded_indices":[]}`
+			content = `[{"action":"ADD","subject":"小林","relation":"使用","object":"Go"}]`
 		case llm.GetMergePrompt:
 			content = `[["小林","PRIVATE_ENTITY"]]`
 		default:
