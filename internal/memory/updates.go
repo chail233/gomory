@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"gomory/internal/graph"
 	"gomory/internal/storage/sqlite"
 )
 
@@ -14,11 +15,6 @@ type StoredEdge struct {
 	FromID int
 	ToID   int
 	Memory
-}
-
-type UpdateCandidate struct {
-	NewFactIndex int
-	Edge         StoredEdge
 }
 
 type MemoryUpdate struct {
@@ -30,20 +26,14 @@ type Changes struct {
 	Additions []Memory
 	Updates   []MemoryUpdate
 	Deletions []StoredEdge
+	Merges    []EntityMerge
 }
 
-func QueryUpdateCandidates(store *sqlite.Store, ctx context.Context, facts []Memory) ([]UpdateCandidate, error) {
+// QueryRelatedMemories returns each incident edge once, even if both endpoints match.
+func QueryRelatedMemories(store *sqlite.Store, ctx context.Context, facts []Memory) ([]StoredEdge, error) {
 	const query = `
-		WITH requested AS (
-			SELECT CAST(key AS INTEGER) AS fact_index,
-			       json_extract(value, '$.subject') AS subject,
-			       json_extract(value, '$.object') AS object
-			FROM json_each(?)
-		),
-		names AS (
-			SELECT subject AS name FROM requested
-			UNION
-			SELECT object FROM requested
+		WITH names AS (
+			SELECT DISTINCT value AS name FROM json_each(?)
 		),
 		matches AS (
 			SELECT names.name, node.id AS node_id
@@ -53,24 +43,23 @@ func QueryUpdateCandidates(store *sqlite.Store, ctx context.Context, facts []Mem
 			FROM names JOIN node_alias ON node_alias.alias = names.name
 		),
 		resolved AS (
-			SELECT name, MIN(node_id) AS node_id
-			FROM matches
-			GROUP BY name
-			HAVING COUNT(*) = 1
+			SELECT MIN(node_id) AS node_id FROM matches
+			GROUP BY name HAVING COUNT(*) = 1
 		)
-		SELECT requested.fact_index, edge.id, edge.from_id, edge.to_id,
-		       subject_node.entity, edge.relation, object_node.entity,
-		       edge.source_message_id, edge.update_at
-		FROM requested
-		JOIN resolved AS subject ON subject.name = requested.subject
-		JOIN resolved AS object ON object.name = requested.object
-		JOIN edge ON edge.from_id = subject.node_id AND edge.to_id = object.node_id
-		JOIN node AS subject_node ON subject_node.id = edge.from_id
-		JOIN node AS object_node ON object_node.id = edge.to_id
-		ORDER BY requested.fact_index, edge.id
+		SELECT e.id, e.from_id, e.to_id, s.entity, e.relation, o.entity,
+		       e.source_message_id, e.update_at
+		FROM edge e
+		JOIN node s ON s.id = e.from_id
+		JOIN node o ON o.id = e.to_id
+		WHERE e.from_id IN (SELECT node_id FROM resolved)
+		   OR e.to_id IN (SELECT node_id FROM resolved)
+		ORDER BY e.id
 	`
-
-	requested, err := json.Marshal(facts)
+	names := make([]graph.Entity, 0, 2*len(facts))
+	for _, fact := range facts {
+		names = append(names, fact.Subject, fact.Object)
+	}
+	requested, err := json.Marshal(names)
 	if err != nil {
 		return nil, err
 	}
@@ -79,22 +68,20 @@ func QueryUpdateCandidates(store *sqlite.Store, ctx context.Context, facts []Mem
 		return nil, err
 	}
 	defer rows.Close()
-
-	var candidates []UpdateCandidate
+	var related []StoredEdge
 	for rows.Next() {
-		var candidate UpdateCandidate
-		edge := &candidate.Edge
-		if err := rows.Scan(&candidate.NewFactIndex, &edge.ID, &edge.FromID, &edge.ToID,
+		var edge StoredEdge
+		if err := rows.Scan(&edge.ID, &edge.FromID, &edge.ToID,
 			&edge.Subject, &edge.Relation, &edge.Object, &edge.SourceMessageID, &edge.Time); err != nil {
 			return nil, err
 		}
-		candidates = append(candidates, candidate)
+		related = append(related, edge)
 	}
-	return candidates, rows.Err()
+	return related, rows.Err()
 }
 
 func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string, changes Changes) error {
-	if len(changes.Updates)+len(changes.Additions)+len(changes.Deletions) == 0 {
+	if len(changes.Updates)+len(changes.Additions)+len(changes.Deletions)+len(changes.Merges) == 0 {
 		return nil
 	}
 	tx, err := store.BeginTx(ctx, nil)
@@ -102,6 +89,11 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 		return err
 	}
 	defer tx.Rollback()
+
+	targets, err := resolveMerges(ctx, tx, changes.Merges)
+	if err != nil {
+		return err
+	}
 
 	// Compare against the exact snapshot seen by the model, including the source.
 	for _, old := range changes.Deletions {
@@ -130,6 +122,12 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 		if err != nil {
 			return err
 		}
+		if id, ok := targets[from]; ok {
+			from = id
+		}
+		if id, ok := targets[to]; ok {
+			to = id
+		}
 		if from == update.Edge.FromID && to == update.Edge.ToID && fact.Relation == update.Edge.Relation {
 			return fmt.Errorf("update for edge %d repeats its existing fact", update.Edge.ID)
 		}
@@ -140,6 +138,10 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 		if err := changeEdge(tx, ctx, update.Edge, replace, from, to, fact.Relation, now, sourceID); err != nil {
 			return err
 		}
+	}
+
+	if err := mergeNodes(ctx, tx, targets, sourceID); err != nil {
+		return err
 	}
 
 	// Check final endpoints after all moves so two edges can exchange targets.

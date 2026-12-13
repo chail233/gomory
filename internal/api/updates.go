@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"log"
 	"strings"
 
 	"gomory/internal/graph"
@@ -14,26 +13,21 @@ import (
 	"github.com/openai/openai-go/v3"
 )
 
-func (g *Gomory) planUpdates(ctx context.Context, history string, newMemories []memory.Memory) (memory.Changes, error) {
-	candidates, err := memory.QueryUpdateCandidates(g.store, ctx, newMemories)
+func (g *Gomory) planChanges(ctx context.Context, history string, newMemories []memory.Memory) (memory.Changes, error) {
+	related, err := memory.QueryRelatedMemories(g.store, ctx, newMemories)
 	if err != nil {
-		return memory.Changes{}, fmt.Errorf("query memory update candidates: %w", err)
+		return memory.Changes{}, fmt.Errorf("query related memories: %w", err)
 	}
 	input := UpdateInput{History: history, NewMemories: make([]MemoryFact, len(newMemories))}
 	for i, fact := range newMemories {
 		input.NewMemories[i] = MemoryFact{Subject: fact.Subject, Relation: fact.Relation, Object: fact.Object}
 	}
-	edgesByID := make(map[int]memory.StoredEdge, len(candidates))
-	for _, candidate := range candidates {
-		edge := candidate.Edge
-		fact := &input.NewMemories[candidate.NewFactIndex]
-		fact.Subject, fact.Object = edge.Subject, edge.Object
-		if _, seen := edgesByID[edge.ID]; !seen {
-			edgesByID[edge.ID] = edge
-			input.ExistingMemories = append(input.ExistingMemories, MemoryFact{
-				EdgeID: &edge.ID, Subject: edge.Subject, Relation: edge.Relation, Object: edge.Object,
-			})
-		}
+	edgesByID := make(map[int]memory.StoredEdge, len(related))
+	for _, edge := range related {
+		edgesByID[edge.ID] = edge
+		input.RelatedMemories = append(input.RelatedMemories, MemoryFact{
+			EdgeID: &edge.ID, Subject: edge.Subject, Relation: edge.Relation, Object: edge.Object,
+		})
 	}
 
 	payload, err := json.Marshal(input)
@@ -48,16 +42,16 @@ func (g *Gomory) planUpdates(ctx context.Context, history string, newMemories []
 	if err != nil {
 		return memory.Changes{}, fmt.Errorf("request memory updates: %w", err)
 	}
-	return decodeMemoryActions(response, input, edgesByID)
+	return decodeMemoryPlan(response, input, edgesByID)
 }
 
-func decodeMemoryActions(response string, input UpdateInput, candidates map[int]memory.StoredEdge) (memory.Changes, error) {
-	var actions []MemoryAction
-	if err := json.Unmarshal([]byte(response), &actions, json.RejectUnknownMembers(true)); err != nil {
-		return memory.Changes{}, fmt.Errorf("decode memory actions: %w", err)
+func decodeMemoryPlan(response string, input UpdateInput, candidates map[int]memory.StoredEdge) (memory.Changes, error) {
+	var plan MemoryPlan
+	if err := json.Unmarshal([]byte(response), &plan, json.RejectUnknownMembers(true)); err != nil {
+		return memory.Changes{}, fmt.Errorf("decode memory plan: %w", err)
 	}
-	if actions == nil {
-		return memory.Changes{}, fmt.Errorf("expected a memory action array")
+	if plan.Actions == nil || plan.Merges == nil {
+		return memory.Changes{}, fmt.Errorf("expected actions and merges arrays")
 	}
 
 	names := make(map[graph.Entity]bool)
@@ -67,14 +61,25 @@ func decodeMemoryActions(response string, input UpdateInput, candidates map[int]
 	for _, edge := range candidates {
 		names[edge.Subject], names[edge.Object] = true, true
 	}
-	known := func(name graph.Entity) bool {
-		return name != "" && (names[name] || strings.Contains(input.History, string(name)))
+	canonical, err := validateMerges(plan.Merges, names)
+	if err != nil {
+		return memory.Changes{}, err
+	}
+	resolve := func(name graph.Entity) graph.Entity {
+		name = graph.Entity(strings.TrimSpace(string(name)))
+		if target, ok := canonical[name]; ok {
+			return target
+		}
+		if names[name] || strings.Contains(input.History, string(name)) {
+			return name
+		}
+		return ""
 	}
 
-	var changes memory.Changes
+	changes := memory.Changes{Merges: plan.Merges}
 	seen := make(map[int]bool)
 	targets := make(map[memory.Memory]bool)
-	for i, action := range actions {
+	for i, action := range plan.Actions {
 		var edge memory.StoredEdge
 		if action.EdgeID != nil {
 			id := *action.EdgeID
@@ -94,11 +99,11 @@ func decodeMemoryActions(response string, input UpdateInput, candidates map[int]
 				return memory.Changes{}, fmt.Errorf("action %d: missing update target", i)
 			}
 			fact := memory.Memory{
-				Subject:  graph.Entity(strings.TrimSpace(string(action.Subject))),
+				Subject:  resolve(action.Subject),
 				Relation: action.Relation,
-				Object:   graph.Entity(strings.TrimSpace(string(action.Object))),
+				Object:   resolve(action.Object),
 			}
-			if !known(fact.Subject) || !known(fact.Object) || !memory.InRelations(fact.Relation) {
+			if fact.Subject == "" || fact.Object == "" || !memory.InRelations(fact.Relation) {
 				return memory.Changes{}, fmt.Errorf("action %d: invalid triple or unknown entity", i)
 			}
 			if targets[fact] {
@@ -127,102 +132,18 @@ func decodeMemoryActions(response string, input UpdateInput, candidates map[int]
 	return changes, nil
 }
 
-func (g *Gomory) mergeRelatedEntities(ctx context.Context, history string, pendingEntities []graph.Entity) error {
-	queried := make(map[graph.Entity]struct{}, len(pendingEntities))
-	seenMemories := make(map[memory.Memory]struct{})
-	candidates := make(map[graph.Entity]struct{})
-	var mergeInfo []memory.Memory
-	for _, entity := range pendingEntities {
-		if _, ok := queried[entity]; ok {
-			continue
-		}
-		queried[entity] = struct{}{}
-
-		outgoing, err := memory.QueryOutgoing(g.store, ctx, entity)
-		if err != nil {
-			return fmt.Errorf("query outgoing memories for %q: %w", entity, err)
-		}
-		incoming, err := memory.QueryIncoming(g.store, ctx, entity)
-		if err != nil {
-			return fmt.Errorf("query incoming memories for %q: %w", entity, err)
-		}
-		for _, match := range append(outgoing, incoming...) {
-			if _, ok := seenMemories[*match]; ok {
-				continue
-			}
-			seenMemories[*match] = struct{}{}
-			mergeInfo = append(mergeInfo, *match)
-			candidates[match.Subject] = struct{}{}
-			candidates[match.Object] = struct{}{}
-		}
-	}
-	if len(candidates) < 2 {
-		return nil
-	}
-
-	payload, err := json.Marshal(struct {
-		History  string          `json:"history"`
-		Memories []memory.Memory `json:"memories"`
-	}{History: history, Memories: mergeInfo})
-	if err != nil {
-		return fmt.Errorf("encode entity merge input: %w", err)
-	}
-	response, err := g.languageClient.CompleteMessages(ctx, []openai.ChatCompletionMessageParamUnion{
-		openai.SystemMessage(llm.GetMergePrompt),
-		openai.UserMessage(string(payload)),
-	})
-	if err != nil {
-		return fmt.Errorf("request entity merge groups: %w", err)
-	}
-
-	var groups [][]graph.Entity
-	if err := json.Unmarshal([]byte(response), &groups); err != nil {
-		return fmt.Errorf("decode entity merge groups: %w", err)
-	}
-	seenEntities := make(map[graph.Entity]struct{})
-	validGroups := make([][]graph.Entity, 0, len(groups))
+func validateMerges(groups []memory.EntityMerge, names map[graph.Entity]bool) (map[graph.Entity]graph.Entity, error) {
+	canonical := make(map[graph.Entity]graph.Entity)
 	for i, group := range groups {
-		if reason := mergeGroupProblem(group, candidates, seenEntities); reason != "" {
-			log.Printf("Skip entity merge group %d: %s", i+1, reason)
-			continue
+		if len(group.Sources) == 0 {
+			return nil, fmt.Errorf("merge %d: missing sources", i)
 		}
-		for _, entity := range group {
-			seenEntities[entity] = struct{}{}
-		}
-		validGroups = append(validGroups, group)
-	}
-
-	for _, group := range validGroups {
-		target := group[0]
-		for _, source := range group[1:] {
-			if _, err := memory.MergeEntity(g.store, ctx, target, source); err != nil {
-				return fmt.Errorf("merge entity %q into %q: %w", source, target, err)
+		for _, name := range append([]graph.Entity{group.Target}, group.Sources...) {
+			if strings.TrimSpace(string(name)) == "" || !names[name] || canonical[name] != "" {
+				return nil, fmt.Errorf("merge %d: invalid or repeated entity", i)
 			}
+			canonical[name] = group.Target
 		}
 	}
-	return nil
-}
-
-func mergeGroupProblem(group []graph.Entity, candidates, seen map[graph.Entity]struct{}) string {
-	if len(group) < 2 {
-		return "needs at least two names"
-	}
-
-	inGroup := make(map[graph.Entity]struct{}, len(group))
-	for _, entity := range group {
-		if strings.TrimSpace(string(entity)) == "" {
-			return "contains an empty name"
-		}
-		if _, ok := candidates[entity]; !ok {
-			return "contains an unknown candidate"
-		}
-		if _, ok := inGroup[entity]; ok {
-			return "contains a duplicate name"
-		}
-		if _, ok := seen[entity]; ok {
-			return "contains a name from an earlier group"
-		}
-		inGroup[entity] = struct{}{}
-	}
-	return ""
+	return canonical, nil
 }

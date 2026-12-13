@@ -101,22 +101,11 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 		return nil
 	}
 
-	changes, err := g.planUpdates(ctx, history, newMemories)
+	changes, err := g.planChanges(ctx, history, newMemories)
 	if err != nil {
 		return err
 	}
-	if err := memory.ApplyMemoryChanges(g.store, ctx, history, changes); err != nil {
-		return err
-	}
-
-	var pendingEntities []graph.Entity
-	for _, update := range changes.Updates {
-		pendingEntities = append(pendingEntities, update.Replacement.Subject, update.Replacement.Object)
-	}
-	for _, addition := range changes.Additions {
-		pendingEntities = append(pendingEntities, addition.Subject, addition.Object)
-	}
-	return g.mergeRelatedEntities(ctx, history, pendingEntities)
+	return memory.ApplyMemoryChanges(g.store, ctx, history, changes)
 }
 
 func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {

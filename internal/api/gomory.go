@@ -39,14 +39,19 @@ type MemoryFact struct {
 }
 
 type UpdateInput struct {
-	History          string       `json:"history"`
-	ExistingMemories []MemoryFact `json:"existing_memories"`
-	NewMemories      []MemoryFact `json:"new_memories"`
+	History         string       `json:"history"`
+	NewMemories     []MemoryFact `json:"new_memories"`
+	RelatedMemories []MemoryFact `json:"related_memories"`
 }
 
 type MemoryAction struct {
 	Action string `json:"action"`
 	MemoryFact
+}
+
+type MemoryPlan struct {
+	Actions []MemoryAction       `json:"actions"`
+	Merges  []memory.EntityMerge `json:"merges"`
 }
 
 func NewGomoryService() *Gomory {

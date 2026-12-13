@@ -56,11 +56,10 @@ func TestPushMemoryActions(t *testing.T) {
 		`[{"subject":"A","relation":"喜欢","object":"B"},
 		  {"subject":"D","relation":"维护","object":"E"},
 		  {"subject":"A","relation":"学习","object":"F"}]`,
-		`[{"action":"UPDATE","edge_id":1,"subject":"D","relation":"维护","object":"E"},
+		`{"actions":[{"action":"UPDATE","edge_id":1,"subject":"D","relation":"维护","object":"E"},
 		  {"action":"IGNORE","edge_id":2},
 		  {"action":"DELETE","edge_id":3},
-		  {"action":"ADD","subject":"A","relation":"学习","object":"F"}]`,
-		`[]`,
+		  {"action":"ADD","subject":"A","relation":"学习","object":"F"}],"merges":[]}`,
 	}}
 	g := &Gomory{store: testStore(t), languageClient: model}
 	ctx := t.Context()
@@ -68,24 +67,23 @@ func TestPushMemoryActions(t *testing.T) {
 	if err := g.Push(ctx, history); err != nil {
 		t.Fatalf("push failed (%T)", err)
 	}
-	if len(model.inputs) != 3 {
-		t.Fatal("expected one extraction, one update plan and one merge check")
+	if len(model.inputs) != 2 {
+		t.Fatal("expected one extraction and one joint plan")
 	}
 	var input UpdateInput
 	if err := json.Unmarshal([]byte(model.inputs[1]), &input, json.RejectUnknownMembers(true)); err != nil || input.History != history ||
-		len(input.ExistingMemories) != 3 || len(input.NewMemories) != 3 {
+		len(input.RelatedMemories) != 4 || len(input.NewMemories) != 3 {
 		t.Fatal("unexpected update input or candidate scope")
 	}
-	for i, candidate := range input.ExistingMemories {
-		if candidate.EdgeID == nil || *candidate.EdgeID != i+1 || input.NewMemories[i].EdgeID != nil {
-			t.Fatal("only candidates should carry their stored edge IDs")
+	for i, candidate := range input.RelatedMemories {
+		if candidate.EdgeID == nil || *candidate.EdgeID != i+1 {
+			t.Fatal("each related edge should appear once with its stored ID")
 		}
 	}
-	var merge struct {
-		Memories []memory.Memory `json:"memories"`
-	}
-	if err := json.Unmarshal([]byte(model.inputs[2]), &merge); err != nil || len(merge.Memories) != 4 {
-		t.Fatal("merge check must include replacement endpoints")
+	for _, fact := range input.NewMemories {
+		if fact.EdgeID != nil {
+			t.Fatal("new facts must not carry edge IDs")
+		}
 	}
 	result, err := g.Query(ctx, `[{"subject":"A"},{"subject":"D"}]`)
 	if err != nil || len(result.Memories) != 4 || len(result.Messages) != 2 {
@@ -102,6 +100,49 @@ func TestPushMemoryActions(t *testing.T) {
 			t.Fatal("incorrect fact or source association")
 		}
 		delete(want, key)
+	}
+}
+
+func TestRelatedMemoryScope(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	if err := memory.ApplyMemoryChanges(store, ctx, "old", memory.Changes{Additions: []memory.Memory{
+		{Subject: "小林", Relation: "居住于", Object: "杭州"},
+		{Subject: "小周", Relation: "居住于", Object: "成都"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec("INSERT INTO node_alias (node_id, alias) SELECT id, '林' FROM node WHERE entity = '小林'"); err != nil {
+		t.Fatal(err)
+	}
+	const facts = `[{"subject":"林","relation":"居住于","object":"成都"}]`
+	model := &scriptedModel{responses: []string{
+		facts, `{"actions":[{"action":"DELETE","edge_id":1}],"merges":[]}`,
+		facts, `{"actions":[{"action":"UPDATE","edge_id":5,"subject":"小林","relation":"居住于","object":"成都"}],"merges":[]}`,
+	}}
+	g := &Gomory{store: store, languageClient: model}
+	if err := g.Push(ctx, "invalid plan"); err == nil {
+		t.Fatal("accepted deletion of an unrelated edge")
+	}
+	const history = "林搬到成都了。"
+	if err := g.Push(ctx, history); err != nil {
+		t.Fatalf("single-endpoint update failed (%T)", err)
+	}
+	var input UpdateInput
+	if err := json.Unmarshal([]byte(model.inputs[3]), &input, json.RejectUnknownMembers(true)); err != nil || len(input.RelatedMemories) != 2 {
+		t.Fatal("expected only the outgoing edge of the alias and the incoming edge of the destination")
+	}
+	for i, edge := range input.RelatedMemories {
+		if edge.EdgeID == nil || *edge.EdgeID != i+5 {
+			t.Fatal("unexpected related edge ID")
+		}
+	}
+	result, err := g.Query(ctx, `[{"subject":"林"},{"subject":"小周"}]`)
+	if err != nil || len(result.Memories) != 2 || len(result.Messages) != 2 ||
+		result.Memories[0].Subject != "小林" || result.Memories[0].Object != "成都" ||
+		result.Memories[1].Subject != "小周" || result.Memories[1].Object != "成都" ||
+		result.Messages[0].Content != history || result.Messages[1].Content != "old" {
+		t.Fatal("incorrect replacement or unrelated evidence changed")
 	}
 }
 
@@ -122,24 +163,143 @@ func TestRejectInvalidActions(t *testing.T) {
 		`[{"action":"ADD","subject":"A","relation":"喜欢","object":"B"},
 		  {"action":"UPDATE","edge_id":1,"subject":"A","relation":"喜欢","object":"B"}]`,
 	} {
-		if _, err := decodeMemoryActions(response, input, edges); err == nil {
+		if _, err := decodeMemoryPlan(`{"actions":`+response+`,"merges":[]}`, input, edges); err == nil {
 			t.Errorf("invalid action accepted in case %d", i)
 		}
+	}
+}
+
+func TestCombinedPlan(t *testing.T) {
+	const facts = `[{"subject":"A","relation":"维护","object":"B"},
+		{"subject":"B","relation":"等价于","object":"Beta"}]`
+	// C only appears in the related edge from A.
+	const plan = `{
+		"actions":[
+			{"action":"UPDATE","edge_id":2,"subject":"A","relation":"维护","object":"B"},
+			{"action":"DELETE","edge_id":3},
+			{"action":"ADD","subject":"B","relation":"支持","object":"A"}
+		],
+		"merges":[{"target":"Beta","sources":["B","C"]}]
+	}`
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rollback=%t", fail), func(t *testing.T) {
+			store := testStore(t)
+			if _, err := store.Exec("INSERT INTO node_alias (node_id, alias) SELECT id, 'old' FROM node WHERE entity = 'B'"); err != nil {
+				t.Fatal(err)
+			}
+			if fail {
+				if _, err := store.Exec(`CREATE TRIGGER fail_add BEFORE INSERT ON edge
+					BEGIN SELECT RAISE(ABORT, 'forced failure'); END`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			model := &scriptedModel{responses: []string{facts, plan}}
+			g := &Gomory{store: store, languageClient: model}
+			ctx := t.Context()
+			err := g.Push(ctx, "new evidence")
+			if len(model.inputs) != 2 || (err != nil) != fail {
+				t.Fatalf("unexpected decision or application result (%T)", err)
+			}
+			if fail {
+				var oldEdges, aliases, nodes, sources int
+				err := store.QueryRow(`SELECT
+					(SELECT COUNT(*) FROM edge WHERE source_message_id = 1),
+					(SELECT COUNT(*) FROM node_alias),
+					(SELECT COUNT(*) FROM node WHERE entity IN ('A','B','C')),
+					(SELECT COUNT(*) FROM source_message)`).Scan(&oldEdges, &aliases, &nodes, &sources)
+				if err != nil || oldEdges != 4 || aliases != 1 || nodes != 3 || sources != 1 {
+					t.Fatal("failed addition did not roll back the plan")
+				}
+				return
+			}
+			for _, name := range []string{"Beta", "old", "B", "C"} {
+				result, err := g.Query(ctx, fmt.Sprintf(`[{"object":%q},{"subject":%q}]`, name, name))
+				if err != nil || len(result.Memories) != 3 || len(result.Messages) != 2 {
+					t.Fatal("expected one deduplicated edge, one update and one addition")
+				}
+				want := map[string]int{"A使用Beta": 1, "A维护Beta": 2, "Beta支持A": 2}
+				for _, fact := range result.Memories {
+					key := string(fact.Subject) + string(fact.Relation) + string(fact.Object)
+					if want[key] != fact.SourceMessageID {
+						t.Fatal("incorrect canonical endpoint or evidence")
+					}
+					delete(want, key)
+				}
+			}
+		})
+	}
+}
+
+func TestMergeOnly(t *testing.T) {
+	g := &Gomory{store: testStore(t), languageClient: &scriptedModel{responses: []string{
+		`[{"subject":"B","relation":"等价于","object":"Beta"}]`,
+		`{"actions":[],"merges":[{"target":"Beta","sources":["B"]}]}`,
+	}}}
+	if err := g.Push(t.Context(), "alias"); err != nil {
+		t.Fatalf("merge failed (%T)", err)
+	}
+	var count int
+	if err := g.store.QueryRow("SELECT COUNT(*) FROM source_message").Scan(&count); err != nil || count != 1 {
+		t.Fatal("unexpected source for merge-only plan")
+	}
+	result, err := g.Query(t.Context(), `[{"object":"B"}]`)
+	if err != nil || len(result.Memories) != 3 || result.Memories[0].Object != "Beta" {
+		t.Fatal("incoming edges were not moved")
+	}
+}
+
+func TestRejectInvalidPlans(t *testing.T) {
+	input := UpdateInput{
+		History:         "history-only",
+		NewMemories:     []MemoryFact{{Subject: "A", Object: "B"}},
+		RelatedMemories: []MemoryFact{{Subject: "A", Object: "C"}},
+	}
+	for i, response := range []string{
+		`[]`, `{"actions":[]}`, `{"merges":[]}`, `{"actions":[],"merges":null}`,
+		`{"actions":[{"action":"DELETE","edge_id":4}],"merges":[]}`,
+		`{"actions":[],"merges":[{"target":"A","sources":[]}]}`,
+		`{"actions":[],"merges":[{"target":"A","sources":["history-only"]}]}`,
+		`{"actions":[],"merges":[{"target":"A","sources":["A"]}]}`,
+		`{"actions":[],"merges":[{"target":"A","sources":["B","B"]}]}`,
+		`{"actions":[],"merges":[{"target":"A","sources":["B"]},{"target":"B","sources":["C"]}]}`,
+		`{"actions":[],"merges":[{"target":"A","sources":["B"],"unexpected":1}]}`,
+	} {
+		if _, err := decodeMemoryPlan(response, input, nil); err == nil {
+			t.Errorf("invalid plan accepted in case %d", i)
+		}
+	}
+}
+
+func TestMergeGroupsCannotOverlapThroughAliases(t *testing.T) {
+	store := testStore(t)
+	if _, err := store.Exec("INSERT INTO node_alias (node_id, alias) SELECT id, 'AliasB' FROM node WHERE entity = 'B'"); err != nil {
+		t.Fatal(err)
+	}
+	g := &Gomory{store: store, languageClient: &scriptedModel{responses: []string{
+		`[{"subject":"B","relation":"等价于","object":"X"},{"subject":"AliasB","relation":"等价于","object":"Y"}]`,
+		`{"actions":[],"merges":[{"target":"X","sources":["B"]},{"target":"Y","sources":["AliasB"]}]}`,
+	}}}
+	if err := g.Push(t.Context(), "conflicting groups"); err == nil {
+		t.Fatal("one stored node cannot be merged into two targets")
+	}
+	var nodes int
+	if err := store.QueryRow("SELECT COUNT(*) FROM node").Scan(&nodes); err != nil || nodes != 3 {
+		t.Fatal("rejected plan left new nodes")
 	}
 }
 
 func TestOmittedActionsDoNotWrite(t *testing.T) {
 	model := &scriptedModel{responses: []string{
 		`[{"subject":"A","relation":"使用","object":"B"},{"subject":"A","relation":"了解","object":"Z"}]`,
-		`[]`,
+		`{"actions":[],"merges":[]}`,
 	}}
 	g := &Gomory{store: testStore(t), languageClient: model}
 	if err := g.Push(t.Context(), "no change"); err != nil {
 		t.Fatalf("empty action list failed (%T)", err)
 	}
-	var sources, facts int
-	err := g.store.QueryRow("SELECT (SELECT COUNT(*) FROM source_message), (SELECT COUNT(*) FROM edge)").Scan(&sources, &facts)
-	if err != nil || sources != 1 || facts != 4 {
+	var sources, facts, nodes int
+	err := g.store.QueryRow("SELECT (SELECT COUNT(*) FROM source_message), (SELECT COUNT(*) FROM edge), (SELECT COUNT(*) FROM node)").Scan(&sources, &facts, &nodes)
+	if err != nil || sources != 1 || facts != 4 || nodes != 3 {
 		t.Fatal("omitted facts must not be added or deleted")
 	}
 }
@@ -147,11 +307,11 @@ func TestOmittedActionsDoNotWrite(t *testing.T) {
 func TestActionRollbackAndNoOp(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
-	edges, err := memory.QueryUpdateCandidates(store, ctx, []memory.Memory{{Subject: "A", Object: "B"}})
-	if err != nil || len(edges) != 3 {
+	edges, err := memory.QueryRelatedMemories(store, ctx, []memory.Memory{{Subject: "A", Object: "B"}})
+	if err != nil || len(edges) != 4 {
 		t.Fatal("missing candidates")
 	}
-	first, second := edges[0].Edge, edges[1].Edge
+	first, second := edges[0], edges[1]
 	changes := memory.Changes{
 		Deletions: []memory.StoredEdge{second},
 		Updates:   []memory.MemoryUpdate{{Edge: first, Replacement: memory.Memory{Subject: "A", Relation: "使用", Object: "C"}}},
