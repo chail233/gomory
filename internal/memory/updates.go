@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"gomory/internal/graph"
@@ -181,7 +183,43 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 			return fmt.Errorf("add memory: %w", err)
 		}
 	}
+	if err := cleanupIsolatedNodes(ctx, tx, changes, targets); err != nil {
+		return fmt.Errorf("cleanup isolated nodes: %w", err)
+	}
 	return tx.Commit()
+}
+
+func cleanupIsolatedNodes(ctx context.Context, tx *sql.Tx, changes Changes, targets map[int]int) error {
+	candidates := make(map[int]bool)
+	for _, edge := range changes.Deletions {
+		candidates[edge.FromID], candidates[edge.ToID] = true, true
+	}
+	for _, update := range changes.Updates {
+		candidates[update.Edge.FromID], candidates[update.Edge.ToID] = true, true
+	}
+	// Merge sources were removed and their IDs may already have been reused.
+	for from, to := range targets {
+		delete(candidates, from)
+		candidates[to] = true
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	ids, err := json.Marshal(slices.Collect(maps.Keys(candidates)))
+	if err != nil {
+		return err
+	}
+
+	const isolated = ` IN (
+		SELECT c.value FROM json_each(?) AS c
+		WHERE NOT EXISTS (SELECT 1 FROM edge WHERE from_id = c.value)
+		  AND NOT EXISTS (SELECT 1 FROM edge WHERE to_id = c.value)
+	)`
+	if _, err := tx.ExecContext(ctx, "DELETE FROM node_alias WHERE node_id"+isolated, string(ids)); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM node WHERE id"+isolated, string(ids))
+	return err
 }
 
 func changeEdge(tx *sql.Tx, ctx context.Context, old StoredEdge, statement string, args ...any) error {

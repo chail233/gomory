@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"gomory/internal/graph"
 	"gomory/internal/memory"
 	"gomory/internal/storage/sqlite"
 
@@ -323,6 +324,51 @@ func TestCombinedPlan(t *testing.T) {
 					}
 					delete(want, key)
 				}
+			}
+		})
+	}
+}
+
+func TestIsolatedNodeCleanup(t *testing.T) {
+	for _, action := range []string{"delete", "replace", "merge", "reuse"} {
+		t.Run(action, func(t *testing.T) {
+			store := testStore(t)
+			ctx := t.Context()
+			if _, err := store.Exec(`
+				INSERT INTO node (entity) VALUES ('untouched');
+				INSERT INTO node_alias (node_id, alias) SELECT id, 'oldC' FROM node WHERE entity = 'C'
+			`); err != nil {
+				t.Fatal(err)
+			}
+			edges, err := memory.QueryRelatedMemories(store, ctx, []memory.Memory{{Object: "C"}})
+			if err != nil || len(edges) != 1 {
+				t.Fatalf("expected one edge to C, got %v, err %v", edges, err)
+			}
+			changes := memory.Changes{Deletions: edges}
+			wantNodes, wantAliases := "A,B,untouched", 0
+			switch action {
+			case "replace":
+				changes = memory.Changes{Updates: []memory.MemoryUpdate{{
+					Edge: edges[0], Replacement: memory.Memory{Subject: "B", Relation: "使用", Object: "A"},
+				}}}
+			case "merge":
+				changes.Merges = []memory.EntityMerge{{Target: "D", Sources: []graph.Entity{"C"}}}
+			case "reuse":
+				changes.Merges = []memory.EntityMerge{{Target: "D", Sources: []graph.Entity{"unused"}}}
+				changes.Additions = []memory.Memory{{Subject: "oldC", Relation: "喜欢", Object: "A"}}
+				wantNodes, wantAliases = "A,B,C,untouched", 1
+			}
+			if err := memory.ApplyMemoryChanges(store, ctx, "change", changes); err != nil {
+				t.Fatal(err)
+			}
+			var nodes string
+			var aliases int
+			if err := store.QueryRow(`SELECT group_concat(entity ORDER BY entity),
+				(SELECT COUNT(*) FROM node_alias) FROM node`).Scan(&nodes, &aliases); err != nil {
+				t.Fatal(err)
+			}
+			if nodes != wantNodes || aliases != wantAliases {
+				t.Fatalf("got nodes %q and %d aliases, want %q and %d", nodes, aliases, wantNodes, wantAliases)
 			}
 		})
 	}
