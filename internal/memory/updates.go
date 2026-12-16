@@ -26,10 +26,12 @@ type MemoryUpdate struct {
 }
 
 type Changes struct {
-	Additions []Memory
-	Updates   []MemoryUpdate
-	Deletions []StoredEdge
-	Merges    []EntityMerge
+	Additions         []Memory
+	Updates           []MemoryUpdate
+	Deletions         []StoredEdge
+	Reinforcements    []StoredEdge
+	ReinforcementRate float64
+	Merges            []EntityMerge
 }
 
 // QueryRelatedMemories returns each incident edge once, even if both endpoints match.
@@ -84,7 +86,10 @@ func QueryRelatedMemories(store *sqlite.Store, ctx context.Context, facts []Memo
 }
 
 func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string, changes Changes) error {
-	if len(changes.Updates)+len(changes.Additions)+len(changes.Deletions)+len(changes.Merges) == 0 {
+	if changes.ReinforcementRate == 0 {
+		changes.Reinforcements = nil
+	}
+	if len(changes.Updates)+len(changes.Additions)+len(changes.Deletions)+len(changes.Merges)+len(changes.Reinforcements) == 0 {
 		return nil
 	}
 	tx, err := store.BeginTx(ctx, nil)
@@ -144,6 +149,15 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 		}
 	}
 
+	// A merge can remove the candidate ID. Verify it before moving either endpoint.
+	if len(targets) > 0 {
+		for _, old := range changes.Reinforcements {
+			var id int
+			if err := tx.QueryRowContext(ctx, "SELECT id FROM edge"+edgeSnapshot, old.snapshotArgs()...).Scan(&id); err != nil {
+				return fmt.Errorf("check reinforcement target %d: %w", old.ID, err)
+			}
+		}
+	}
 	if err := mergeNodes(ctx, tx, targets, sourceID); err != nil {
 		return err
 	}
@@ -162,6 +176,9 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 		if duplicate {
 			return fmt.Errorf("update for edge %d duplicates an existing fact", update.Edge.ID)
 		}
+	}
+	if err := reinforceEdges(ctx, tx, changes.Reinforcements, targets, changes.ReinforcementRate); err != nil {
+		return err
 	}
 	for _, fact := range changes.Additions {
 		from, to, err := resolveEndpoints(tx, ctx, fact)
@@ -223,11 +240,16 @@ func cleanupIsolatedNodes(ctx context.Context, tx *sql.Tx, changes Changes, targ
 	return err
 }
 
-func changeEdge(tx *sql.Tx, ctx context.Context, old StoredEdge, statement string, args ...any) error {
-	const snapshot = ` WHERE id = ? AND from_id = ? AND to_id = ?
+const edgeSnapshot = ` WHERE id = ? AND from_id = ? AND to_id = ?
 		AND relation = ? AND update_at = ? AND source_message_id = ?`
-	args = append(args, old.ID, old.FromID, old.ToID, old.Relation, old.Time, old.SourceMessageID)
-	result, err := tx.ExecContext(ctx, statement+snapshot, args...)
+
+func (old StoredEdge) snapshotArgs() []any {
+	return []any{old.ID, old.FromID, old.ToID, old.Relation, old.Time, old.SourceMessageID}
+}
+
+func changeEdge(tx *sql.Tx, ctx context.Context, old StoredEdge, statement string, args ...any) error {
+	args = append(args, old.snapshotArgs()...)
+	result, err := tx.ExecContext(ctx, statement+edgeSnapshot, args...)
 	if err != nil {
 		return fmt.Errorf("change edge %d: %w", old.ID, err)
 	}

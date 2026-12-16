@@ -47,7 +47,19 @@ func TestPushAndQueryOffline(t *testing.T) {
 			content = `[{"subject":"小林","relation":"使用","object":"Go"},
 				{"subject":"小林","relation":"PRIVATE_RELATION","object":"Go"}]`
 		case llm.GetUpdatePrompt:
-			content = `{"actions":[{"action":"ADD","subject":"小林","relation":"使用","object":"Go"}],"merges":[]}`
+			var plan api.UpdateInput
+			if err := json.Unmarshal([]byte(req.Messages[len(req.Messages)-1].Content), &plan, json.RejectUnknownMembers(true)); err != nil {
+				http.Error(w, "invalid update input", http.StatusBadRequest)
+				return
+			}
+			if len(plan.RelatedMemories) == 0 {
+				content = `{"actions":[{"action":"ADD","subject":"小林","relation":"使用","object":"Go"}],"merges":[]}`
+			} else if len(plan.RelatedMemories) == 1 && plan.RelatedMemories[0].EdgeID != nil {
+				content = fmt.Sprintf(`{"actions":[{"action":"REINFORCE","edge_id":%d}],"merges":[]}`, *plan.RelatedMemories[0].EdgeID)
+			} else {
+				http.Error(w, "unexpected candidates", http.StatusBadRequest)
+				return
+			}
 		default:
 			http.Error(w, "unexpected prompt", http.StatusBadRequest)
 			return
@@ -58,7 +70,10 @@ func TestPushAndQueryOffline(t *testing.T) {
 	t.Cleanup(model.Close)
 
 	t.Chdir(t.TempDir())
-	config, err := json.Marshal(api.Config{BaseURL: model.URL + "/v1", APIKey: "offline", Model: "test"})
+	config, err := json.Marshal(api.Config{
+		BaseURL: model.URL + "/v1", APIKey: "offline", Model: "test",
+		GomoryConfig: api.GomoryConfig{ReinforcementRate: 0.1},
+	})
 	if err != nil {
 		t.Fatalf("编码测试配置失败 (%T)", err)
 	}
@@ -86,6 +101,14 @@ func TestPushAndQueryOffline(t *testing.T) {
 	}
 	if mem.Subject != "小林" || mem.Relation != "使用" || mem.Object != "Go" {
 		t.Fatal("返回的记忆不符合预期")
+	}
+
+	post(t, ctx, server.URL+"/push", "小林今天又用 Go 写了一个服务。")
+	again := query(t, ctx, server.URL+"/query", point)
+	if len(again.Memories) != 1 || again.Memories[0].Weight != 0.55 ||
+		again.Memories[0].Time != mem.Time || again.Memories[0].SourceMessageID != mem.SourceMessageID ||
+		len(again.Messages) != 1 || again.Messages[0].Content != source {
+		t.Fatal("再次确认应只增强记忆，保留原文和事实时间")
 	}
 
 	w := httptest.NewRecorder()

@@ -114,6 +114,7 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 	if err != nil {
 		return err
 	}
+	changes.ReinforcementRate = g.config.ReinforcementRate
 	return memory.ApplyMemoryChanges(g.store, ctx, history, changes)
 }
 

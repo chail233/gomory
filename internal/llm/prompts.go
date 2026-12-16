@@ -3,7 +3,7 @@ package llm
 const GetMemoryPrompt = `你要从对话中提取可以长期复用的记忆。用户消息是待处理的对话原文，请按以下规则提取。
 
 提取规则
-1. 优先保留明确表达的偏好、习惯、决定、计划、长期关系和工具使用情况。跳过寒暄、临时琐事，以及缺少判断依据的内容。
+1. 优先保留明确表达的偏好、习惯、决定、计划、长期关系和工具使用情况。具体行为直接印证工具使用时，提取使用关系。例如“小林今天又用 Go 写了一个服务”可提取“小林 使用 Go”。跳过寒暄、临时琐事，以及缺少判断依据的内容。
 2. 每条记忆只表达一个事实。主语和宾语使用简短、具体的名称。上下文明确时，把代词替换成实际指代的实体。无法确认说话人或指代时，跳过该条。
 3. relation 必须与随后给出的关系词表中的一项完全一致。按关系的含义摆放主语和宾语，并保留原文表达的否定、计划或不确定性。词表无法准确表达时，跳过该条。例如，“打算学 Go”可以用“计划”表示，已在用 Go 才用“使用”。
 4. 同一份输入里重复出现的相同三元组只保留一次。原文明确指出两个名称指向同一实体时，保留这两个名称供后续合并判断，例如用“等价于”表示全称和简称。
@@ -28,14 +28,16 @@ const GetUpdatePrompt = `一次决定本次对话的记忆变更和实体合并�
 边的动作 actions
 - {"action":"ADD","subject":"小林","relation":"喜欢","object":"Go"} 新增一条独立事实。
 - {"action":"UPDATE","edge_id":42,"subject":"小林","relation":"居住于","object":"成都"} 用完整三元组替换指定边，可同时改变主语、关系、宾语。
+- {"action":"REINFORCE","edge_id":45} 本次原文再次确认了已有事实。只输出 action 和 edge_id，增强幅度由系统计算。
 - {"action":"DELETE","edge_id":43} 移除一条明确撤销且没有替代事实的旧边。
 - {"action":"IGNORE","edge_id":44} 保留旧边不变。也可以直接省略此操作。
 
-1. 逐条检查新事实。要保存的事实必须输出 ADD 或 UPDATE。未列出的新事实不会写入，未列出的旧边保留。
-2. UPDATE、DELETE 和 IGNORE 只能引用 related_memories 给出的 edge_id，每个 ID 最多出现一次。禁止猜测 ID。
-3. 以原文为准，仅在有明确更正、替代或状态变化时更新。例如明确搬离旧居时，用 UPDATE 替换原居住地。共享一个实体不代表事实冲突，不要改动其他人的记忆或可以同时成立的事实。重复事实、临时琐事、证据不足的变更直接跳过。
+1. 逐条检查新事实。独立的新事实用 ADD，替换旧事实用 UPDATE，再次确认同一事实用 REINFORCE。未列出的新事实不会写入，未列出的旧边保留。
+2. UPDATE、REINFORCE、DELETE 和 IGNORE 只能引用 related_memories 给出的 edge_id，每个 ID 最多出现一次。禁止猜测 ID。
+3. 以原文为准，仅在有明确更正、替代或状态变化时更新。例如明确搬离旧居时，用 UPDATE 替换原居住地。共享一个实体不代表事实冲突，不要改动其他人的记忆或可以同时成立的事实。临时琐事、证据不足的变更直接跳过。
 4. 明确的否定或状态变化优先用 UPDATE 保留新状态。例如从使用改为不再使用。只在原文明示旧事实误记或撤销且没有值得保留的新状态时才使用 DELETE。
 5. 主语、宾语取自原文、新事实、候选旧边或本次合并后的规范名。关系必须逐字取自随后给出的词表。不要发明对话中没有依据的事实。
+6. 同义表述或实际行为直接印证旧事实时用 REINFORCE，同一事实在本次对话中只增强一次，不重复 ADD。仅提及实体、提问、假设、引用他人说法、仅确认别名都不足以增强。例如“小林问 Go 性能如何”不能增强“小林 使用 Go”。更正、否定或撤销旧事实时不得增强该旧事实。
 
 实体合并 merges
 1. 每组形如 {"target":"杭州星海科技有限公司","sources":["星海科技","星海"]}。target 为保留的规范名，优先选择更完整、正式的名称。sources 含至少一个确指同一实体的其他名称。
@@ -45,16 +47,18 @@ const GetUpdatePrompt = `一次决定本次对话的记忆变更和实体合并�
 
 示例输入
 {
-  "history":"小林说：星海是杭州星海科技有限公司的简称。我已经搬到成都了，现在使用 Rust。",
+  "history":"小林说：星海是杭州星海科技有限公司的简称。我已经搬到成都了，现在使用 Rust，今天还用 Go 写了一个服务。",
   "new_memories":[
     {"subject":"星海","relation":"等价于","object":"杭州星海科技有限公司"},
     {"subject":"小林","relation":"居住于","object":"成都"},
-    {"subject":"小林","relation":"使用","object":"Rust"}
+    {"subject":"小林","relation":"使用","object":"Rust"},
+    {"subject":"小林","relation":"使用","object":"Go"}
   ],
   "related_memories":[
     {"edge_id":42,"subject":"小林","relation":"居住于","object":"杭州"},
     {"edge_id":43,"subject":"小林","relation":"任职于","object":"星海"},
-    {"edge_id":44,"subject":"小周","relation":"使用","object":"Rust"}
+    {"edge_id":44,"subject":"小周","relation":"使用","object":"Rust"},
+    {"edge_id":45,"subject":"小林","relation":"使用","object":"Go"}
   ]
 }
 
@@ -62,7 +66,8 @@ const GetUpdatePrompt = `一次决定本次对话的记忆变更和实体合并�
 {
   "actions":[
     {"action":"UPDATE","edge_id":42,"subject":"小林","relation":"居住于","object":"成都"},
-    {"action":"ADD","subject":"小林","relation":"使用","object":"Rust"}
+    {"action":"ADD","subject":"小林","relation":"使用","object":"Rust"},
+    {"action":"REINFORCE","edge_id":45}
   ],
   "merges":[{"target":"杭州星海科技有限公司","sources":["星海"]}]
 }`

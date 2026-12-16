@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	DefaultConfigPath = "config.json"
-	DefaultTopK       = 10
+	DefaultConfigPath        = "config.json"
+	DefaultTopK              = 10
+	DefaultReinforcementRate = 0.1
 )
 
 var configLoadMu sync.Mutex
@@ -26,11 +27,14 @@ type Config struct {
 }
 
 type GomoryConfig struct {
-	TopK int `json:"top_k,omitzero"`
+	TopK              int     `json:"top_k,omitzero"`
+	ReinforcementRate float64 `json:"reinforcement_rate"`
 }
 
 func defaultConfig() Config {
-	return Config{TopK: DefaultTopK}
+	return Config{
+		TopK:              DefaultTopK,
+		ReinforcementRate: DefaultReinforcementRate}
 }
 
 func loadConfig(configPath string) (Config, error) {
@@ -66,6 +70,9 @@ func loadConfig(configPath string) (Config, error) {
 	}
 	if config.TopK <= 0 {
 		return config, errors.New("config: top_k must be a positive integer")
+	}
+	if config.ReinforcementRate < 0 || config.ReinforcementRate > 1 {
+		return config, errors.New("config: reinforcement_rate must be between 0 and 1")
 	}
 	return config, nil
 }

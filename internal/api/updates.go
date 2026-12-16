@@ -115,15 +115,18 @@ func decodeMemoryPlan(response string, input UpdateInput, candidates map[int]mem
 			} else {
 				changes.Updates = append(changes.Updates, memory.MemoryUpdate{Edge: edge, Replacement: fact})
 			}
-		case "DELETE", "IGNORE":
+		case "DELETE", "IGNORE", "REINFORCE":
 			if action.Subject != "" || action.Relation != "" || action.Object != "" {
 				return memory.Changes{}, fmt.Errorf("action %d: unexpected triple", i)
 			}
-			if action.Action == "DELETE" {
-				if action.EdgeID == nil {
-					return memory.Changes{}, fmt.Errorf("action %d: missing deletion target", i)
-				}
+			if action.Action != "IGNORE" && action.EdgeID == nil {
+				return memory.Changes{}, fmt.Errorf("action %d: missing %s target", i, action.Action)
+			}
+			switch action.Action {
+			case "DELETE":
 				changes.Deletions = append(changes.Deletions, edge)
+			case "REINFORCE":
+				changes.Reinforcements = append(changes.Reinforcements, edge)
 			}
 		default:
 			return memory.Changes{}, fmt.Errorf("action %d: unsupported memory action", i)
