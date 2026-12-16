@@ -251,6 +251,39 @@ func TestInitBacksUpUnversionedDatabase(t *testing.T) {
 	}
 }
 
+func TestEdgeWeightMigration(t *testing.T) {
+	db := openTestDB(t, filepath.Join(t.TempDir(), "gomory.db"))
+	store := NewStore(db)
+	if err := store.migrate(t.Context(), testMigrations(t)); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, db, `INSERT INTO node VALUES (1, 'A'), (2, 'B');
+		INSERT INTO source_message VALUES (1, 'test');
+		INSERT INTO edge VALUES (7, 1, 2, '使用', 123, 1);`)
+	if err := store.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, db, `INSERT INTO edge (id, from_id, to_id, relation, update_at, source_message_id)
+		VALUES (8, 2, 1, '喜欢', 456, 1)`)
+	checkInt(t, db, "SELECT count(*) FROM edge WHERE id IN (7, 8) AND weight = 0.5 AND typeof(weight) = 'real'", 2)
+
+	const update = "UPDATE edge SET weight = ? WHERE id = 7"
+	for _, weight := range []float64{0, 1, 0.123456789012345} {
+		if _, err := db.Exec(update, weight); err != nil {
+			t.Fatal(err)
+		}
+		var got float64
+		if err := db.QueryRow("SELECT weight FROM edge WHERE id = 7").Scan(&got); err != nil || got != weight {
+			t.Fatalf("weight = %v, want %v, err = %v", got, weight, err)
+		}
+	}
+	for _, weight := range []any{nil, -0.01, 1.01} {
+		if _, err := db.Exec(update, weight); err == nil {
+			t.Fatalf("accepted invalid weight %v", weight)
+		}
+	}
+}
+
 func TestUpgradeAndFreshInstallMatch(t *testing.T) {
 	dir := t.TempDir()
 	upgraded := openTestDB(t, filepath.Join(dir, "gomory.db"))

@@ -13,6 +13,7 @@ type Memory struct {
 	Subject         graph.Entity   `json:"subject,omitempty"`
 	Relation        graph.Relation `json:"relation,omitempty"`
 	Object          graph.Entity   `json:"object,omitempty"`
+	Weight          float64        `json:"-"`
 	SourceMessageID int
 	Time            int64 `json:"time"` // Unix seconds, stored as edge.update_at.
 }

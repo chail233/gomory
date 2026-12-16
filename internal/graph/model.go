@@ -3,6 +3,8 @@ package graph
 type Entity string
 type Relation string
 
+const DefaultWeight float64 = 0.5
+
 type Node struct {
 	ID              int
 	OutgoingEdgeIDs []int
@@ -16,6 +18,7 @@ type Edge struct {
 	From            int
 	To              int
 	Relation        Relation
+	Weight          float64
 	UpdateAt        int64
 	SourceMessageID int
 }
