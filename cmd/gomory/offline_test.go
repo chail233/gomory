@@ -81,6 +81,9 @@ func TestPushAndQueryOffline(t *testing.T) {
 		t.Fatal("查询结果数量或原文不符合预期")
 	}
 	mem := result.Memories[0]
+	if mem.Weight != 0.5 {
+		t.Fatalf("查询返回的默认边权是 %v，预期为 0.5", mem.Weight)
+	}
 	if mem.Subject != "小林" || mem.Relation != "使用" || mem.Object != "Go" {
 		t.Fatal("返回的记忆不符合预期")
 	}

@@ -15,7 +15,7 @@ type memoryReader interface {
 
 func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, relation graph.Relation) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.source_message_id, edge.update_at
+		SELECT node.entity, edge.source_message_id, edge.update_at, edge.weight
 		FROM edge
 		JOIN node ON node.id = edge.to_id
 		WHERE edge.from_id = ? AND edge.relation = ?
@@ -38,7 +38,7 @@ func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, 
 	var matches []*Memory
 	for rows.Next() {
 		match := Memory{Subject: subjectNode.Entity, Relation: relation}
-		if err := rows.Scan(&match.Object, &match.SourceMessageID, &match.Time); err != nil {
+		if err := rows.Scan(&match.Object, &match.SourceMessageID, &match.Time, &match.Weight); err != nil {
 			return nil, err
 		}
 		matches = append(matches, &match)
@@ -51,7 +51,7 @@ func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, 
 
 func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at
+		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at, edge.weight
 		FROM edge
 		JOIN node ON node.id = edge.to_id
 		WHERE edge.from_id = ?
@@ -74,7 +74,7 @@ func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity
 	var matches []*Memory
 	for rows.Next() {
 		match := Memory{Subject: subjectNode.Entity}
-		if err := rows.Scan(&match.Object, &match.Relation, &match.SourceMessageID, &match.Time); err != nil {
+		if err := rows.Scan(&match.Object, &match.Relation, &match.SourceMessageID, &match.Time, &match.Weight); err != nil {
 			return nil, err
 		}
 		matches = append(matches, &match)
@@ -87,7 +87,7 @@ func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity
 
 func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, relation graph.Relation) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.source_message_id, edge.update_at
+		SELECT node.entity, edge.source_message_id, edge.update_at, edge.weight
 		FROM edge
 		JOIN node ON node.id = edge.from_id
 		WHERE edge.to_id = ? AND edge.relation = ?
@@ -110,7 +110,7 @@ func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, 
 	var matches []*Memory
 	for rows.Next() {
 		match := Memory{Relation: relation, Object: objectNode.Entity}
-		if err := rows.Scan(&match.Subject, &match.SourceMessageID, &match.Time); err != nil {
+		if err := rows.Scan(&match.Subject, &match.SourceMessageID, &match.Time, &match.Weight); err != nil {
 			return nil, err
 		}
 		matches = append(matches, &match)
@@ -123,7 +123,7 @@ func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, 
 
 func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at
+		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at, edge.weight
 		FROM edge
 		JOIN node ON node.id = edge.from_id
 		WHERE edge.to_id = ?
@@ -146,7 +146,7 @@ func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity)
 	var matches []*Memory
 	for rows.Next() {
 		match := Memory{Object: objectNode.Entity}
-		if err := rows.Scan(&match.Subject, &match.Relation, &match.SourceMessageID, &match.Time); err != nil {
+		if err := rows.Scan(&match.Subject, &match.Relation, &match.SourceMessageID, &match.Time, &match.Weight); err != nil {
 			return nil, err
 		}
 		matches = append(matches, &match)
@@ -159,7 +159,7 @@ func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity)
 
 func QueryBetween(store memoryReader, ctx context.Context, subject, object graph.Entity) ([]*Memory, error) {
 	const query = `
-		SELECT edge.relation, edge.source_message_id, edge.update_at
+		SELECT edge.relation, edge.source_message_id, edge.update_at, edge.weight
 		FROM edge
 		WHERE edge.from_id = ? AND edge.to_id = ?
 		ORDER BY edge.id
@@ -188,7 +188,7 @@ func QueryBetween(store memoryReader, ctx context.Context, subject, object graph
 	var matches []*Memory
 	for rows.Next() {
 		match := Memory{Subject: subjectNode.Entity, Object: objectNode.Entity}
-		if err := rows.Scan(&match.Relation, &match.SourceMessageID, &match.Time); err != nil {
+		if err := rows.Scan(&match.Relation, &match.SourceMessageID, &match.Time, &match.Weight); err != nil {
 			return nil, err
 		}
 		matches = append(matches, &match)

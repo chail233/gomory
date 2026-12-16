@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +53,56 @@ func testStore(t *testing.T) *sqlite.Store {
 		t.Fatal(err)
 	}
 	return store
+}
+
+func TestQueryEdgeWeights(t *testing.T) {
+	g := &Gomory{store: testStore(t)}
+	if _, err := g.store.Exec("UPDATE edge SET weight = CASE id WHEN 1 THEN 0.875 WHEN 2 THEN 0 WHEN 3 THEN 1 ELSE weight END"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query string
+		want  []float64
+	}{
+		{`[{"subject":"A"}]`, []float64{0.875, 0, 1, 0.5}},
+		{`[{"object":"B"}]`, []float64{0.875, 0, 1}},
+		{`[{"subject":"A","relation":"使用"}]`, []float64{0.875, 0.5}},
+		{`[{"object":"B","relation":"使用"}]`, []float64{0.875}},
+		{`[{"subject":"A","object":"B"}]`, []float64{0.875, 0, 1}},
+	} {
+		result, err := g.Query(t.Context(), tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []float64
+		for _, mem := range result.Memories {
+			got = append(got, mem.Weight)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got weights %v, want %v", tc.query, got, tc.want)
+		}
+	}
+	edges, err := memory.QueryRelatedMemories(g.store, t.Context(), []memory.Memory{{Subject: "A", Object: "B"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []float64
+	for _, edge := range edges {
+		got = append(got, edge.Weight)
+	}
+	if !slices.Equal(got, []float64{0.875, 0, 1, 0.5}) {
+		t.Errorf("unexpected related weights: %v", got)
+	}
+}
+
+func TestQueryOutputIncludesZeroWeight(t *testing.T) {
+	data, err := json.Marshal(QueryOutput{Memories: []memory.Memory{{Weight: 0}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"weight":0`) {
+		t.Errorf("missing zero weight in %s", data)
+	}
 }
 
 func TestQueryMissingNodesIsReadOnly(t *testing.T) {

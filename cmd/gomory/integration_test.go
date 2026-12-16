@@ -163,11 +163,12 @@ var testPoints = []testPoint{
 }
 
 type resultMemory struct {
-	Subject         string `json:"subject"`
-	Relation        string `json:"relation"`
-	Object          string `json:"object"`
-	SourceMessageID int    `json:"SourceMessageID"`
-	Time            int64  `json:"time"`
+	Weight          float64 `json:"weight"`
+	Subject         string  `json:"subject"`
+	Relation        string  `json:"relation"`
+	Object          string  `json:"object"`
+	SourceMessageID int     `json:"SourceMessageID"`
+	Time            int64   `json:"time"`
 }
 
 type resultMessage struct {

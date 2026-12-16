@@ -50,7 +50,7 @@ func QueryRelatedMemories(store *sqlite.Store, ctx context.Context, facts []Memo
 			GROUP BY name HAVING COUNT(*) = 1
 		)
 		SELECT e.id, e.from_id, e.to_id, s.entity, e.relation, o.entity,
-		       e.source_message_id, e.update_at
+		       e.source_message_id, e.update_at, e.weight
 		FROM edge e
 		JOIN node s ON s.id = e.from_id
 		JOIN node o ON o.id = e.to_id
@@ -75,7 +75,7 @@ func QueryRelatedMemories(store *sqlite.Store, ctx context.Context, facts []Memo
 	for rows.Next() {
 		var edge StoredEdge
 		if err := rows.Scan(&edge.ID, &edge.FromID, &edge.ToID,
-			&edge.Subject, &edge.Relation, &edge.Object, &edge.SourceMessageID, &edge.Time); err != nil {
+			&edge.Subject, &edge.Relation, &edge.Object, &edge.SourceMessageID, &edge.Time, &edge.Weight); err != nil {
 			return nil, err
 		}
 		related = append(related, edge)

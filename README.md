@@ -57,12 +57,12 @@ POST /query
 [{"subject":"小林","relation":"使用"}]
 ```
 
-查询结果里，每条记忆通过 `SourceMessageID` 对应 `messages` 中的 `id`，同一条原文只返回一次。
+查询结果里，每条记忆的 `weight` 表示记忆强度，取值范围为 0 到 1，默认值为 0.5。每条记忆通过 `SourceMessageID` 对应 `messages` 中的 `id`，同一条原文只返回一次。
 
 ```json
 {
   "memories": [
-    {"subject": "小林", "relation": "使用", "object": "Go", "SourceMessageID": 1, "time": 1780000000}
+    {"subject": "小林", "relation": "使用", "object": "Go", "weight": 0.5, "SourceMessageID": 1, "time": 1780000000}
   ],
   "messages": [
     {"id": 1, "content": "小林使用 Go 编写服务。"}
@@ -142,6 +142,6 @@ go test ./cmd/gomory -run TestConversationEndToEnd -v -timeout 20m
 | SQLite 表 | 内容 |
 | --- | --- |
 | `node` | 实体 |
-| `edge` | 有方向的关系，含更新时间和来源消息 ID |
+| `edge` | 有方向的关系，含记忆强度、更新时间和来源消息 ID |
 | `source_message` | 写入时的原始对话 |
 | `node_alias` | 别名与规范节点的关联 |
