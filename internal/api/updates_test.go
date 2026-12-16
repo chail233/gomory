@@ -215,6 +215,9 @@ func TestPushMemoryActions(t *testing.T) {
 	g := &Gomory{store: testStore(t), languageClient: model}
 	ctx := t.Context()
 	const history = "更正上一条记录并撤销推荐。"
+	if _, err := g.store.Exec("UPDATE edge SET weight = 0.95 WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
 	if err := g.Push(ctx, history); err != nil {
 		t.Fatalf("push failed (%T)", err)
 	}
@@ -250,7 +253,45 @@ func TestPushMemoryActions(t *testing.T) {
 		if expected, ok := want[key]; !ok || sources[fact.SourceMessageID] != expected {
 			t.Fatal("incorrect fact or source association")
 		}
+		if key == "D维护E" && fact.Weight != graph.DefaultWeight {
+			t.Fatalf("replacement retained old weight %v", fact.Weight)
+		}
 		delete(want, key)
+	}
+}
+
+func TestUpdateResetsWeightBeforeMerge(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	// Replace A 喜欢 B with A 使用 B while merging C into B.
+	// The old 喜欢 weight must not compete with either 使用 edge.
+	if _, err := store.Exec(`UPDATE edge SET weight = CASE id
+		WHEN 1 THEN 0.2 WHEN 2 THEN 0.95 WHEN 3 THEN 0.1 WHEN 4 THEN 0.8 END`); err != nil {
+		t.Fatal(err)
+	}
+	facts := []memory.Memory{{Subject: "A"}}
+	edges, err := memory.QueryRelatedMemories(store, ctx, facts)
+	if err != nil || len(edges) != 4 {
+		t.Fatalf("expected four original edges, got %v, err %v", edges, err)
+	}
+	changes := memory.Changes{
+		Updates: []memory.MemoryUpdate{{
+			Edge: edges[1], Replacement: memory.Memory{Subject: "A", Relation: "使用", Object: "B"},
+		}},
+		Merges: []memory.EntityMerge{{Target: "B", Sources: []graph.Entity{"C"}}},
+	}
+	if err := memory.ApplyMemoryChanges(store, ctx, "replacement", changes); err != nil {
+		t.Fatal(err)
+	}
+	edges, err = memory.QueryRelatedMemories(store, ctx, facts)
+	if err != nil || len(edges) != 2 {
+		t.Fatalf("expected two merged edges, got %v, err %v", edges, err)
+	}
+	if edges[0].ID != 2 || edges[0].SourceMessageID != 2 || edges[0].Weight != 0.8 {
+		t.Fatalf("expected replacement evidence with strongest matching weight, got %+v", edges[0])
+	}
+	if edges[1].Relation != "推荐" || edges[1].Weight != 0.1 {
+		t.Fatalf("unrelated edge changed: %+v", edges[1])
 	}
 }
 

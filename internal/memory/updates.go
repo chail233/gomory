@@ -137,8 +137,9 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 		if err := saveSource(); err != nil {
 			return err
 		}
-		const replace = `UPDATE edge SET from_id = ?, to_id = ?, relation = ?, update_at = ?, source_message_id = ?`
-		if err := changeEdge(tx, ctx, update.Edge, replace, from, to, fact.Relation, now, sourceID); err != nil {
+		const replace = `UPDATE edge SET from_id = ?, to_id = ?, relation = ?,
+			weight = ?, update_at = ?, source_message_id = ?`
+		if err := changeEdge(tx, ctx, update.Edge, replace, from, to, fact.Relation, graph.DefaultWeight, now, sourceID); err != nil {
 			return err
 		}
 	}

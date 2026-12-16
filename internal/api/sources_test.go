@@ -80,11 +80,19 @@ func TestSourceCleanupOnMerge(t *testing.T) {
 		}
 	}
 	checkSources(t, store, "original", "D", "E")
+	if _, err := store.Exec(`UPDATE edge SET weight = CASE source_message_id WHEN 2 THEN 0.9 ELSE 0.2 END,
+		update_at = source_message_id WHERE source_message_id IN (2, 3)`); err != nil {
+		t.Fatal(err)
+	}
 	changes := memory.Changes{Merges: []memory.EntityMerge{{Target: "D", Sources: []graph.Entity{"E"}}}}
 	if err := memory.ApplyMemoryChanges(store, ctx, "", changes); err != nil {
 		t.Fatal(err)
 	}
 	checkSources(t, store, "original", "E")
+	edges, err := memory.QueryRelatedMemories(store, ctx, []memory.Memory{{Object: "D"}})
+	if err != nil || len(edges) != 1 || edges[0].Weight != 0.9 || edges[0].Time != 3 || edges[0].SourceMessageID != 3 {
+		t.Fatalf("expected maximum weight and latest evidence, got %+v, err %v", edges, err)
+	}
 }
 
 func TestQueryDuringSourceCleanup(t *testing.T) {

@@ -81,8 +81,17 @@ func mergeNodes(ctx context.Context, tx *sql.Tx, targets map[int]int, sourceID i
 		affected[to] = true
 	}
 
-	// Prefer this plan's updated edge, then the latest evidence. Only examine
-	// triples touching a merge target, after both endpoints have been moved.
+	// After both endpoints have moved, preserve the strongest weight for each
+	// triple independently of which edge supplies the evidence.
+	const combineWeights = `
+		UPDATE edge SET weight = grouped.max_weight
+		FROM (
+			SELECT id, MAX(weight) OVER (PARTITION BY from_id, relation, to_id) AS max_weight
+			FROM edge WHERE from_id = ? OR to_id = ?
+		) AS grouped
+		WHERE edge.id = grouped.id AND edge.weight < grouped.max_weight
+	`
+	// Prefer this plan's updated edge, then the latest evidence.
 	const deduplicate = `
 		DELETE FROM edge WHERE id IN (
 			SELECT id FROM (
@@ -95,6 +104,9 @@ func mergeNodes(ctx context.Context, tx *sql.Tx, targets map[int]int, sourceID i
 		)
 	`
 	for target := range affected {
+		if _, err := tx.ExecContext(ctx, combineWeights, target, target); err != nil {
+			return fmt.Errorf("combine merged edge weights: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx, deduplicate, sourceID, target, target); err != nil {
 			return fmt.Errorf("deduplicate merged edges: %w", err)
 		}
