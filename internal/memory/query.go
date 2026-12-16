@@ -8,19 +8,23 @@ import (
 	"gomory/internal/graph"
 )
 
+const topKClause = `
+	ORDER BY edge.weight DESC, edge.update_at DESC, edge.id DESC
+	LIMIT ?
+`
+
 type memoryReader interface {
 	nodeQuerier
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, relation graph.Relation) ([]*Memory, error) {
+func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, relation graph.Relation, topK int) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.source_message_id, edge.update_at, edge.weight
 		FROM edge
 		JOIN node ON node.id = edge.to_id
 		WHERE edge.from_id = ? AND edge.relation = ?
-		ORDER BY edge.id
-	`
+	` + topKClause
 
 	subjectNode, err := queryNodeByName(ctx, store, subject)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -29,7 +33,7 @@ func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, subjectNode.ID, relation)
+	rows, err := store.QueryContext(ctx, query, subjectNode.ID, relation, topK)
 	if err != nil {
 		return nil, err
 	}
@@ -49,14 +53,13 @@ func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, 
 	return matches, nil
 }
 
-func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity) ([]*Memory, error) {
+func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity, topK int) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at, edge.weight
 		FROM edge
 		JOIN node ON node.id = edge.to_id
 		WHERE edge.from_id = ?
-		ORDER BY edge.id
-	`
+	` + topKClause
 
 	subjectNode, err := queryNodeByName(ctx, store, subject)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -65,7 +68,7 @@ func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, subjectNode.ID)
+	rows, err := store.QueryContext(ctx, query, subjectNode.ID, topK)
 	if err != nil {
 		return nil, err
 	}
@@ -85,14 +88,13 @@ func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity
 	return matches, nil
 }
 
-func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, relation graph.Relation) ([]*Memory, error) {
+func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, relation graph.Relation, topK int) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.source_message_id, edge.update_at, edge.weight
 		FROM edge
 		JOIN node ON node.id = edge.from_id
 		WHERE edge.to_id = ? AND edge.relation = ?
-		ORDER BY edge.id
-	`
+	` + topKClause
 
 	objectNode, err := queryNodeByName(ctx, store, object)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -101,7 +103,7 @@ func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, objectNode.ID, relation)
+	rows, err := store.QueryContext(ctx, query, objectNode.ID, relation, topK)
 	if err != nil {
 		return nil, err
 	}
@@ -121,14 +123,13 @@ func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, 
 	return matches, nil
 }
 
-func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity) ([]*Memory, error) {
+func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity, topK int) ([]*Memory, error) {
 	const query = `
 		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at, edge.weight
 		FROM edge
 		JOIN node ON node.id = edge.from_id
 		WHERE edge.to_id = ?
-		ORDER BY edge.id
-	`
+	` + topKClause
 
 	objectNode, err := queryNodeByName(ctx, store, object)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -137,7 +138,7 @@ func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, objectNode.ID)
+	rows, err := store.QueryContext(ctx, query, objectNode.ID, topK)
 	if err != nil {
 		return nil, err
 	}
@@ -157,13 +158,12 @@ func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity)
 	return matches, nil
 }
 
-func QueryBetween(store memoryReader, ctx context.Context, subject, object graph.Entity) ([]*Memory, error) {
+func QueryBetween(store memoryReader, ctx context.Context, subject, object graph.Entity, topK int) ([]*Memory, error) {
 	const query = `
 		SELECT edge.relation, edge.source_message_id, edge.update_at, edge.weight
 		FROM edge
 		WHERE edge.from_id = ? AND edge.to_id = ?
-		ORDER BY edge.id
-	`
+	` + topKClause
 
 	subjectNode, err := queryNodeByName(ctx, store, subject)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -179,7 +179,7 @@ func QueryBetween(store memoryReader, ctx context.Context, subject, object graph
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, subjectNode.ID, objectNode.ID)
+	rows, err := store.QueryContext(ctx, query, subjectNode.ID, objectNode.ID, topK)
 	if err != nil {
 		return nil, err
 	}

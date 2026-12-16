@@ -29,6 +29,7 @@ go run ./cmd/gomory --port 8080 --config ./settings/gomory.json --data-dir ./dat
 | `base_url` | 兼容 OpenAI Chat Completions 的 API 基础地址 |
 | `api_key` | 该服务的 API Key |
 | `model` | 模型名称 |
+| `top_k` | 每组查询条件最多返回的记忆数，必须为正整数，省略时默认为 10。修改后重启生效 |
 
 服务仅监听本机，默认地址为 `127.0.0.1:2333`，提供两个接口。
 
@@ -41,11 +42,13 @@ go run ./cmd/gomory --port 8080 --config ./settings/gomory.json --data-dir ./dat
 
 | 提供的字段 | 查询行为 |
 | --- | --- |
-| `subject` | 该实体的全部出边 |
-| `object` | 该实体的全部入边 |
+| `subject` | 该实体的出边 |
+| `object` | 该实体的入边 |
 | `subject` + `relation` | 按主语和关系找宾语 |
 | `object` + `relation` | 按宾语和关系找主语 |
-| `subject` + `object` | 从主语指向宾语的所有关系 |
+| `subject` + `object` | 从主语指向宾语的关系 |
+
+每组条件独立选取权重最高的前 `top_k` 条记忆。权重相同时优先返回最近更新的记忆，更新时间也相同时按边 ID 降序排列。批量查询按请求中的条件顺序拼接结果。例如，配置 `"top_k": 5` 后，一次请求包含两组条件时最多返回 10 条记忆。查询请求无需传入 `top_k`。
 
 `relation` 用 [关系词表](internal/memory/relations.go) 里的原词，实体名支持规范名和别名。空条件、只给关系、三个字段给全，以及关系不在词表里的条件会被跳过。
 
@@ -135,7 +138,7 @@ go test ./cmd/gomory -run TestConversationEndToEnd -v -timeout 20m
 
 ### 查询
 
-`Query` 不调用模型。它在同一个只读事务中查询记忆和对应原文，确保两者来自同一份数据库快照。
+`Query` 不调用模型。SQLite 在同一个只读事务中先按每组条件排序并截取记忆，再查询入选记忆对应的原文，确保两者来自同一份数据库快照。`top_k` 只限制查询结果，写入时仍会收集全部关联记忆。
 
 ### 存储
 

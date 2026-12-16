@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
@@ -55,6 +56,7 @@ func (g *Gomory) StartWithPaths(ctx context.Context, configPath, dataDir string)
 	if err != nil {
 		return err
 	}
+	g.config = config.GomoryConfig
 	g.languageClient = llmClient
 	g.store = store
 	log.Println("Gomory started")
@@ -128,6 +130,7 @@ func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {
 	defer tx.Rollback()
 
 	res := QueryOutput{Memories: []memory.Memory{}}
+	topK := cmp.Or(g.config.TopK, DefaultTopK)
 	seenSourceIDs := make(map[int]struct{})
 	var sourceIDs []int
 	for i, queryInput := range queries {
@@ -147,15 +150,15 @@ func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {
 		var err error
 		switch {
 		case hasSubject && hasObject:
-			matches, err = memory.QueryBetween(tx, ctx, queryInput.Subject, queryInput.Object)
+			matches, err = memory.QueryBetween(tx, ctx, queryInput.Subject, queryInput.Object, topK)
 		case hasSubject && hasRelation:
-			matches, err = memory.QueryObject(tx, ctx, queryInput.Subject, queryInput.Relation)
+			matches, err = memory.QueryObject(tx, ctx, queryInput.Subject, queryInput.Relation, topK)
 		case hasObject && hasRelation:
-			matches, err = memory.QuerySubject(tx, ctx, queryInput.Object, queryInput.Relation)
+			matches, err = memory.QuerySubject(tx, ctx, queryInput.Object, queryInput.Relation, topK)
 		case hasSubject:
-			matches, err = memory.QueryOutgoing(tx, ctx, queryInput.Subject)
+			matches, err = memory.QueryOutgoing(tx, ctx, queryInput.Subject, topK)
 		default:
-			matches, err = memory.QueryIncoming(tx, ctx, queryInput.Object)
+			matches, err = memory.QueryIncoming(tx, ctx, queryInput.Object, topK)
 		}
 		if err != nil {
 			return QueryOutput{}, fmt.Errorf("query %d: %w", i+1, err)

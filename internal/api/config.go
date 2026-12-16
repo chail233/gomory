@@ -9,7 +9,10 @@ import (
 	"sync"
 )
 
-const DefaultConfigPath = "config.json"
+const (
+	DefaultConfigPath = "config.json"
+	DefaultTopK       = 10
+)
 
 var configLoadMu sync.Mutex
 
@@ -19,6 +22,15 @@ type Config struct {
 	BaseURL string `json:"base_url"`
 	APIKey  string `json:"api_key"`
 	Model   string `json:"model"`
+	GomoryConfig
+}
+
+type GomoryConfig struct {
+	TopK int `json:"top_k,omitzero"`
+}
+
+func defaultConfig() Config {
+	return Config{TopK: DefaultTopK}
 }
 
 func loadConfig(configPath string) (Config, error) {
@@ -39,7 +51,7 @@ func loadConfig(configPath string) (Config, error) {
 		return Config{}, err
 	}
 
-	var config Config
+	config := defaultConfig()
 	if err := json.Unmarshal(configByte, &config); err != nil {
 		return Config{}, err
 	}
@@ -52,11 +64,14 @@ func loadConfig(configPath string) (Config, error) {
 	if config.Model == "" {
 		return config, errors.New("config: model is required")
 	}
+	if config.TopK <= 0 {
+		return config, errors.New("config: top_k must be a positive integer")
+	}
 	return config, nil
 }
 
 func createEmptyConfig(configPath string) error {
-	configByte, err := json.Marshal(Config{}, jsontext.WithIndent("  "))
+	configByte, err := json.Marshal(defaultConfig(), jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}

@@ -64,11 +64,11 @@ func TestQueryEdgeWeights(t *testing.T) {
 		query string
 		want  []float64
 	}{
-		{`[{"subject":"A"}]`, []float64{0.875, 0, 1, 0.5}},
-		{`[{"object":"B"}]`, []float64{0.875, 0, 1}},
+		{`[{"subject":"A"}]`, []float64{1, 0.875, 0.5, 0}},
+		{`[{"object":"B"}]`, []float64{1, 0.875, 0}},
 		{`[{"subject":"A","relation":"使用"}]`, []float64{0.875, 0.5}},
 		{`[{"object":"B","relation":"使用"}]`, []float64{0.875}},
-		{`[{"subject":"A","object":"B"}]`, []float64{0.875, 0, 1}},
+		{`[{"subject":"A","object":"B"}]`, []float64{1, 0.875, 0}},
 	} {
 		result, err := g.Query(t.Context(), tc.query)
 		if err != nil {

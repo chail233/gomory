@@ -12,6 +12,7 @@ import (
 )
 
 type Gomory struct {
+	config         GomoryConfig
 	languageClient llm.Completer
 	store          *sqlite.Store
 	writeMu        sync.Mutex
