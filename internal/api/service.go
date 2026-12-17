@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/openai/openai-go/v3"
 )
@@ -115,6 +116,7 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 		return err
 	}
 	changes.ReinforcementRate = g.config.ReinforcementRate
+	changes.HalfLifeSeconds = g.config.halfLifeSeconds()
 	return memory.ApplyMemoryChanges(g.store, ctx, history, changes)
 }
 
@@ -131,7 +133,10 @@ func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {
 	defer tx.Rollback()
 
 	res := QueryOutput{Memories: []memory.Memory{}}
-	topK := cmp.Or(g.config.TopK, DefaultTopK)
+	opts := memory.QueryOptions{
+		TopK:  cmp.Or(g.config.TopK, DefaultTopK),
+		Decay: memory.DecayContext{Now: time.Now().Unix(), HalfLifeSeconds: g.config.halfLifeSeconds()},
+	}
 	seenSourceIDs := make(map[int]struct{})
 	var sourceIDs []int
 	for i, queryInput := range queries {
@@ -151,15 +156,15 @@ func (g *Gomory) Query(ctx context.Context, query string) (QueryOutput, error) {
 		var err error
 		switch {
 		case hasSubject && hasObject:
-			matches, err = memory.QueryBetween(tx, ctx, queryInput.Subject, queryInput.Object, topK)
+			matches, err = memory.QueryBetween(tx, ctx, queryInput.Subject, queryInput.Object, opts)
 		case hasSubject && hasRelation:
-			matches, err = memory.QueryObject(tx, ctx, queryInput.Subject, queryInput.Relation, topK)
+			matches, err = memory.QueryObject(tx, ctx, queryInput.Subject, queryInput.Relation, opts)
 		case hasObject && hasRelation:
-			matches, err = memory.QuerySubject(tx, ctx, queryInput.Object, queryInput.Relation, topK)
+			matches, err = memory.QuerySubject(tx, ctx, queryInput.Object, queryInput.Relation, opts)
 		case hasSubject:
-			matches, err = memory.QueryOutgoing(tx, ctx, queryInput.Subject, topK)
+			matches, err = memory.QueryOutgoing(tx, ctx, queryInput.Subject, opts)
 		default:
-			matches, err = memory.QueryIncoming(tx, ctx, queryInput.Object, topK)
+			matches, err = memory.QueryIncoming(tx, ctx, queryInput.Object, opts)
 		}
 		if err != nil {
 			return QueryOutput{}, fmt.Errorf("query %d: %w", i+1, err)

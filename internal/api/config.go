@@ -13,6 +13,7 @@ const (
 	DefaultConfigPath        = "config.json"
 	DefaultTopK              = 10
 	DefaultReinforcementRate = 0.1
+	DefaultHalfLifeDays      = 30
 )
 
 var configLoadMu sync.Mutex
@@ -29,12 +30,24 @@ type Config struct {
 type GomoryConfig struct {
 	TopK              int     `json:"top_k,omitzero"`
 	ReinforcementRate float64 `json:"reinforcement_rate"`
+	DecayEnabled      bool    `json:"decay_enabled"`
+	HalfLifeDays      float64 `json:"half_life_days,omitzero"`
 }
 
 func defaultConfig() Config {
 	return Config{
 		TopK:              DefaultTopK,
-		ReinforcementRate: DefaultReinforcementRate}
+		ReinforcementRate: DefaultReinforcementRate,
+		DecayEnabled:      true,
+		HalfLifeDays:      DefaultHalfLifeDays,
+	}
+}
+
+func (c GomoryConfig) halfLifeSeconds() float64 {
+	if !c.DecayEnabled {
+		return 0
+	}
+	return c.HalfLifeDays * 86400
 }
 
 func loadConfig(configPath string) (Config, error) {
@@ -73,6 +86,9 @@ func loadConfig(configPath string) (Config, error) {
 	}
 	if config.ReinforcementRate < 0 || config.ReinforcementRate > 1 {
 		return config, errors.New("config: reinforcement_rate must be between 0 and 1")
+	}
+	if config.HalfLifeDays <= 0 {
+		return config, errors.New("config: half_life_days must be positive")
 	}
 	return config, nil
 }

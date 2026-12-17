@@ -19,6 +19,7 @@ type Edge struct {
 	To              int
 	Relation        Relation
 	Weight          float64
+	WeightUpdatedAt int64
 	UpdateAt        int64
 	SourceMessageID int
 }

@@ -14,9 +14,10 @@ import (
 )
 
 type StoredEdge struct {
-	ID     int
-	FromID int
-	ToID   int
+	ID              int
+	FromID          int
+	ToID            int
+	WeightUpdatedAt int64
 	Memory
 }
 
@@ -31,6 +32,7 @@ type Changes struct {
 	Deletions         []StoredEdge
 	Reinforcements    []StoredEdge
 	ReinforcementRate float64
+	HalfLifeSeconds   float64
 	Merges            []EntityMerge
 }
 
@@ -52,7 +54,7 @@ func QueryRelatedMemories(store *sqlite.Store, ctx context.Context, facts []Memo
 			GROUP BY name HAVING COUNT(*) = 1
 		)
 		SELECT e.id, e.from_id, e.to_id, s.entity, e.relation, o.entity,
-		       e.source_message_id, e.update_at, e.weight
+		       e.source_message_id, e.update_at, e.weight, e.weight_updated_at
 		FROM edge e
 		JOIN node s ON s.id = e.from_id
 		JOIN node o ON o.id = e.to_id
@@ -77,7 +79,8 @@ func QueryRelatedMemories(store *sqlite.Store, ctx context.Context, facts []Memo
 	for rows.Next() {
 		var edge StoredEdge
 		if err := rows.Scan(&edge.ID, &edge.FromID, &edge.ToID,
-			&edge.Subject, &edge.Relation, &edge.Object, &edge.SourceMessageID, &edge.Time, &edge.Weight); err != nil {
+			&edge.Subject, &edge.Relation, &edge.Object, &edge.SourceMessageID, &edge.Time,
+			&edge.Weight, &edge.WeightUpdatedAt); err != nil {
 			return nil, err
 		}
 		related = append(related, edge)
@@ -124,6 +127,7 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 		return nil
 	}
 	now := time.Now().Unix()
+	decay := DecayContext{Now: now, HalfLifeSeconds: changes.HalfLifeSeconds}
 	for _, update := range changes.Updates {
 		fact := update.Replacement
 		from, to, err := resolveEndpoints(tx, ctx, fact)
@@ -143,8 +147,8 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 			return err
 		}
 		const replace = `UPDATE edge SET from_id = ?, to_id = ?, relation = ?,
-			weight = ?, update_at = ?, source_message_id = ?`
-		if err := changeEdge(tx, ctx, update.Edge, replace, from, to, fact.Relation, graph.DefaultWeight, now, sourceID); err != nil {
+			weight = ?, weight_updated_at = ?, update_at = ?, source_message_id = ?`
+		if err := changeEdge(tx, ctx, update.Edge, replace, from, to, fact.Relation, graph.DefaultWeight, now, now, sourceID); err != nil {
 			return err
 		}
 	}
@@ -158,7 +162,7 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 			}
 		}
 	}
-	if err := mergeNodes(ctx, tx, targets, sourceID); err != nil {
+	if err := mergeNodes(ctx, tx, targets, sourceID, decay); err != nil {
 		return err
 	}
 
@@ -177,7 +181,7 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 			return fmt.Errorf("update for edge %d duplicates an existing fact", update.Edge.ID)
 		}
 	}
-	if err := reinforceEdges(ctx, tx, changes.Reinforcements, targets, changes.ReinforcementRate); err != nil {
+	if err := reinforceEdges(ctx, tx, changes.Reinforcements, targets, changes.ReinforcementRate, decay); err != nil {
 		return err
 	}
 	for _, fact := range changes.Additions {
@@ -196,8 +200,9 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 		if err := saveSource(); err != nil {
 			return err
 		}
-		const insert = `INSERT INTO edge (from_id, to_id, relation, update_at, source_message_id) VALUES (?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, insert, from, to, fact.Relation, now, sourceID); err != nil {
+		const insert = `INSERT INTO edge (from_id, to_id, relation, update_at, weight_updated_at, source_message_id)
+			VALUES (?, ?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, insert, from, to, fact.Relation, now, now, sourceID); err != nil {
 			return fmt.Errorf("add memory: %w", err)
 		}
 	}

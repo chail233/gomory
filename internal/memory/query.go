@@ -8,8 +8,13 @@ import (
 	"gomory/internal/graph"
 )
 
+type QueryOptions struct {
+	TopK  int
+	Decay DecayContext
+}
+
 const topKClause = `
-	ORDER BY edge.weight DESC, edge.update_at DESC, edge.id DESC
+	ORDER BY effective_weight DESC, edge.update_at DESC, edge.id DESC
 	LIMIT ?
 `
 
@@ -18,9 +23,9 @@ type memoryReader interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, relation graph.Relation, topK int) ([]*Memory, error) {
+func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, relation graph.Relation, opts QueryOptions) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.source_message_id, edge.update_at, edge.weight
+		SELECT node.entity, edge.source_message_id, edge.update_at, ` + effectiveWeightSQL + ` AS effective_weight
 		FROM edge
 		JOIN node ON node.id = edge.to_id
 		WHERE edge.from_id = ? AND edge.relation = ?
@@ -33,7 +38,7 @@ func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, subjectNode.ID, relation, topK)
+	rows, err := store.QueryContext(ctx, query, opts.Decay.Now, opts.Decay.HalfLifeSeconds, subjectNode.ID, relation, opts.TopK)
 	if err != nil {
 		return nil, err
 	}
@@ -53,9 +58,9 @@ func QueryObject(store memoryReader, ctx context.Context, subject graph.Entity, 
 	return matches, nil
 }
 
-func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity, topK int) ([]*Memory, error) {
+func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity, opts QueryOptions) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at, edge.weight
+		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at, ` + effectiveWeightSQL + ` AS effective_weight
 		FROM edge
 		JOIN node ON node.id = edge.to_id
 		WHERE edge.from_id = ?
@@ -68,7 +73,7 @@ func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, subjectNode.ID, topK)
+	rows, err := store.QueryContext(ctx, query, opts.Decay.Now, opts.Decay.HalfLifeSeconds, subjectNode.ID, opts.TopK)
 	if err != nil {
 		return nil, err
 	}
@@ -88,9 +93,9 @@ func QueryOutgoing(store memoryReader, ctx context.Context, subject graph.Entity
 	return matches, nil
 }
 
-func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, relation graph.Relation, topK int) ([]*Memory, error) {
+func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, relation graph.Relation, opts QueryOptions) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.source_message_id, edge.update_at, edge.weight
+		SELECT node.entity, edge.source_message_id, edge.update_at, ` + effectiveWeightSQL + ` AS effective_weight
 		FROM edge
 		JOIN node ON node.id = edge.from_id
 		WHERE edge.to_id = ? AND edge.relation = ?
@@ -103,7 +108,7 @@ func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, objectNode.ID, relation, topK)
+	rows, err := store.QueryContext(ctx, query, opts.Decay.Now, opts.Decay.HalfLifeSeconds, objectNode.ID, relation, opts.TopK)
 	if err != nil {
 		return nil, err
 	}
@@ -123,9 +128,9 @@ func QuerySubject(store memoryReader, ctx context.Context, object graph.Entity, 
 	return matches, nil
 }
 
-func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity, topK int) ([]*Memory, error) {
+func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity, opts QueryOptions) ([]*Memory, error) {
 	const query = `
-		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at, edge.weight
+		SELECT node.entity, edge.relation, edge.source_message_id, edge.update_at, ` + effectiveWeightSQL + ` AS effective_weight
 		FROM edge
 		JOIN node ON node.id = edge.from_id
 		WHERE edge.to_id = ?
@@ -138,7 +143,7 @@ func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity,
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, objectNode.ID, topK)
+	rows, err := store.QueryContext(ctx, query, opts.Decay.Now, opts.Decay.HalfLifeSeconds, objectNode.ID, opts.TopK)
 	if err != nil {
 		return nil, err
 	}
@@ -158,9 +163,9 @@ func QueryIncoming(store memoryReader, ctx context.Context, object graph.Entity,
 	return matches, nil
 }
 
-func QueryBetween(store memoryReader, ctx context.Context, subject, object graph.Entity, topK int) ([]*Memory, error) {
+func QueryBetween(store memoryReader, ctx context.Context, subject, object graph.Entity, opts QueryOptions) ([]*Memory, error) {
 	const query = `
-		SELECT edge.relation, edge.source_message_id, edge.update_at, edge.weight
+		SELECT edge.relation, edge.source_message_id, edge.update_at, ` + effectiveWeightSQL + ` AS effective_weight
 		FROM edge
 		WHERE edge.from_id = ? AND edge.to_id = ?
 	` + topKClause
@@ -179,7 +184,7 @@ func QueryBetween(store memoryReader, ctx context.Context, subject, object graph
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.QueryContext(ctx, query, subjectNode.ID, objectNode.ID, topK)
+	rows, err := store.QueryContext(ctx, query, opts.Decay.Now, opts.Decay.HalfLifeSeconds, subjectNode.ID, objectNode.ID, opts.TopK)
 	if err != nil {
 		return nil, err
 	}

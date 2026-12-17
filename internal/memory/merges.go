@@ -44,7 +44,7 @@ func resolveMerges(ctx context.Context, tx *sql.Tx, groups []EntityMerge) (map[i
 	return targets, nil
 }
 
-func mergeNodes(ctx context.Context, tx *sql.Tx, targets map[int]int, sourceID int) error {
+func mergeNodes(ctx context.Context, tx *sql.Tx, targets map[int]int, sourceID int, decay DecayContext) error {
 	const copyAliases = `
 		INSERT INTO node_alias (node_id, alias)
 		SELECT ?, alias FROM node_alias WHERE node_id = ?
@@ -84,12 +84,14 @@ func mergeNodes(ctx context.Context, tx *sql.Tx, targets map[int]int, sourceID i
 	// After both endpoints have moved, preserve the strongest weight for each
 	// triple independently of which edge supplies the evidence.
 	const combineWeights = `
-		UPDATE edge SET weight = grouped.max_weight
+		UPDATE edge SET weight = grouped.max_weight, weight_updated_at = ?1
 		FROM (
-			SELECT id, MAX(weight) OVER (PARTITION BY from_id, relation, to_id) AS max_weight
+			SELECT id, MAX(` + effectiveWeightSQL + `) OVER triple AS max_weight,
+			       COUNT(*) OVER triple AS copies
 			FROM edge WHERE from_id = ? OR to_id = ?
+			WINDOW triple AS (PARTITION BY from_id, relation, to_id)
 		) AS grouped
-		WHERE edge.id = grouped.id AND edge.weight < grouped.max_weight
+		WHERE edge.id = grouped.id AND grouped.copies > 1
 	`
 	// Prefer this plan's updated edge, then the latest evidence.
 	const deduplicate = `
@@ -104,7 +106,7 @@ func mergeNodes(ctx context.Context, tx *sql.Tx, targets map[int]int, sourceID i
 		)
 	`
 	for target := range affected {
-		if _, err := tx.ExecContext(ctx, combineWeights, target, target); err != nil {
+		if _, err := tx.ExecContext(ctx, combineWeights, decay.Now, decay.HalfLifeSeconds, target, target); err != nil {
 			return fmt.Errorf("combine merged edge weights: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, deduplicate, sourceID, target, target); err != nil {

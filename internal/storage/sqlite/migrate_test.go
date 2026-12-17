@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -260,9 +261,18 @@ func TestEdgeWeightMigration(t *testing.T) {
 	execSQL(t, db, `INSERT INTO node VALUES (1, 'A'), (2, 'B');
 		INSERT INTO source_message VALUES (1, 'test');
 		INSERT INTO edge VALUES (7, 1, 2, '使用', 123, 1);`)
+	before := time.Now().Unix()
 	if err := store.Init(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	var weightTime int64
+	if err := db.QueryRow("SELECT weight_updated_at FROM edge WHERE id = 7").Scan(&weightTime); err != nil {
+		t.Fatal(err)
+	}
+	if weightTime < before || weightTime > time.Now().Unix() {
+		t.Fatalf("existing weight must start decaying at migration time, got %d", weightTime)
+	}
+	checkInt(t, db, "SELECT update_at FROM edge WHERE id = 7", 123)
 	execSQL(t, db, `INSERT INTO edge (id, from_id, to_id, relation, update_at, source_message_id)
 		VALUES (8, 2, 1, '喜欢', 456, 1)`)
 	checkInt(t, db, "SELECT count(*) FROM edge WHERE id IN (7, 8) AND weight = 0.5 AND typeof(weight) = 'real'", 2)

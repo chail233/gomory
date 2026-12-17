@@ -53,7 +53,7 @@ func TestReinforceOnlyChangesWeight(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "config.json")
-			config := `{"base_url":"http://localhost","api_key":"test","model":"test"` + tc.setting + `}`
+			config := `{"base_url":"http://localhost","api_key":"test","model":"test","decay_enabled":false` + tc.setting + `}`
 			if err := os.WriteFile(path, []byte(config), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -110,6 +110,7 @@ func TestReinforceAfterMerge(t *testing.T) {
 			`{"actions":[` + actions + `],"merges":[{"target":"C","sources":["B"]}]}`,
 		}}
 		g := &Gomory{store: store, languageClient: model, config: defaultConfig().GomoryConfig}
+		g.config.DecayEnabled = false
 		if err := g.Push(t.Context(), "B 也叫 C，A 仍在使用 B。"); err != nil {
 			t.Fatal(err)
 		}
