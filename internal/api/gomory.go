@@ -16,6 +16,7 @@ type Gomory struct {
 	languageClient llm.Completer
 	store          *sqlite.Store
 	writeMu        sync.Mutex
+	stopForgetting func()
 }
 
 type QueryInput struct {

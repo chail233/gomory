@@ -7,13 +7,18 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
+
+	"gomory/internal/graph"
 )
 
 const (
-	DefaultConfigPath        = "config.json"
-	DefaultTopK              = 10
-	DefaultReinforcementRate = 0.1
-	DefaultHalfLifeDays      = 30
+	DefaultConfigPath              = "config.json"
+	DefaultTopK                    = 10
+	DefaultReinforcementRate       = 0.1
+	DefaultHalfLifeDays            = 30
+	DefaultForgettingThreshold     = 0.05
+	DefaultForgettingIntervalHours = 24
 )
 
 var configLoadMu sync.Mutex
@@ -28,18 +33,24 @@ type Config struct {
 }
 
 type GomoryConfig struct {
-	TopK              int     `json:"top_k,omitzero"`
-	ReinforcementRate float64 `json:"reinforcement_rate"`
-	DecayEnabled      bool    `json:"decay_enabled"`
-	HalfLifeDays      float64 `json:"half_life_days,omitzero"`
+	TopK                    int     `json:"top_k,omitzero"`
+	ReinforcementRate       float64 `json:"reinforcement_rate"`
+	DecayEnabled            bool    `json:"decay_enabled"`
+	HalfLifeDays            float64 `json:"half_life_days,omitzero"`
+	ForgettingEnabled       bool    `json:"forgetting_enabled"`
+	ForgettingThreshold     float64 `json:"forgetting_threshold"`
+	ForgettingIntervalHours float64 `json:"forgetting_interval_hours,omitzero"`
 }
 
 func defaultConfig() Config {
 	return Config{
-		TopK:              DefaultTopK,
-		ReinforcementRate: DefaultReinforcementRate,
-		DecayEnabled:      true,
-		HalfLifeDays:      DefaultHalfLifeDays,
+		TopK:                    DefaultTopK,
+		ReinforcementRate:       DefaultReinforcementRate,
+		DecayEnabled:            true,
+		HalfLifeDays:            DefaultHalfLifeDays,
+		ForgettingEnabled:       true,
+		ForgettingThreshold:     DefaultForgettingThreshold,
+		ForgettingIntervalHours: DefaultForgettingIntervalHours,
 	}
 }
 
@@ -48,6 +59,14 @@ func (c GomoryConfig) halfLifeSeconds() float64 {
 		return 0
 	}
 	return c.HalfLifeDays * 86400
+}
+
+func (c GomoryConfig) forgettingInterval() time.Duration {
+	ns := c.ForgettingIntervalHours * float64(time.Hour)
+	if ns < 1 || ns >= 1<<63 {
+		return 0
+	}
+	return time.Duration(ns)
 }
 
 func loadConfig(configPath string) (Config, error) {
@@ -89,6 +108,12 @@ func loadConfig(configPath string) (Config, error) {
 	}
 	if config.HalfLifeDays <= 0 {
 		return config, errors.New("config: half_life_days must be positive")
+	}
+	if config.ForgettingThreshold < 0 || config.ForgettingThreshold >= graph.DefaultWeight {
+		return config, errors.New("config: forgetting_threshold must be in [0, 0.5)")
+	}
+	if config.forgettingInterval() == 0 {
+		return config, errors.New("config: forgetting_interval_hours must be a positive, representable duration")
 	}
 	return config, nil
 }

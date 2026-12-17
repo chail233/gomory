@@ -55,16 +55,27 @@ func (g *Gomory) StartWithPaths(ctx context.Context, configPath, dataDir string)
 
 	llmClient, err := llm.NewClient(config.BaseURL, config.APIKey, config.Model)
 	if err != nil {
+		db.Close()
 		return err
 	}
+	// A previous worker must stop before this instance switches stores or settings.
+	if err := g.Close(); err != nil {
+		db.Close()
+		return err
+	}
+	g.stopForgetting = nil
 	g.config = config.GomoryConfig
 	g.languageClient = llmClient
 	g.store = store
+	g.startForgetting(ctx)
 	log.Println("Gomory started")
 	return nil
 }
 
 func (g *Gomory) Close() error {
+	if g.stopForgetting != nil {
+		g.stopForgetting()
+	}
 	if g.store == nil {
 		return nil
 	}

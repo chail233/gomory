@@ -206,13 +206,13 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 			return fmt.Errorf("add memory: %w", err)
 		}
 	}
-	if err := cleanupIsolatedNodes(ctx, tx, changes, targets); err != nil {
+	if err := cleanupIsolatedNodes(ctx, tx, cleanupCandidates(changes, targets)); err != nil {
 		return fmt.Errorf("cleanup isolated nodes: %w", err)
 	}
 	return tx.Commit()
 }
 
-func cleanupIsolatedNodes(ctx context.Context, tx *sql.Tx, changes Changes, targets map[int]int) error {
+func cleanupCandidates(changes Changes, targets map[int]int) map[int]bool {
 	candidates := make(map[int]bool)
 	for _, edge := range changes.Deletions {
 		candidates[edge.FromID], candidates[edge.ToID] = true, true
@@ -225,6 +225,10 @@ func cleanupIsolatedNodes(ctx context.Context, tx *sql.Tx, changes Changes, targ
 		delete(candidates, from)
 		candidates[to] = true
 	}
+	return candidates
+}
+
+func cleanupIsolatedNodes(ctx context.Context, tx *sql.Tx, candidates map[int]bool) error {
 	if len(candidates) == 0 {
 		return nil
 	}
