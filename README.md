@@ -122,14 +122,6 @@ result, err := service.Query(ctx, `[{"subject":"小林","relation":"使用"}]`)
 
 开发时在 [migrations](internal/storage/sqlite/migrations) 中按顺序新增 `NNNN_说明.sql`，说明使用小写英文字母、数字和下划线。文件从 `0001` 连续编号，随二进制内嵌。已发布的脚本保持不变。事务和版本号由迁移器统一管理，脚本内不要执行事务控制语句、修改 `user_version` 或执行需要事务外运行的操作。
 
-### 测试
-
-[cmd/gomory/integration_test.go](cmd/gomory/integration_test.go) 是端到端测试：起一个 HTTP 服务，分段写入一段长对话，再按预设测试点查询并打分。它会真实调用模型，加 `-short` 可跳过。
-
-```sh
-go test ./cmd/gomory -run TestConversationEndToEnd -v -timeout 20m
-```
-
 ## 运作机理
 
 ### 写入

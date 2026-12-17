@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"gomory/internal/api"
+	"gomory/internal/graph"
 )
 
 const (
@@ -43,25 +45,29 @@ var conversation = []string{
 小林：今天中午点的那碗牛肉面外卖送错了，骑手绕了半天才找到，还挺好笑的。
 小林：最近在读《数据密集型应用系统设计》，打算周末写一篇读书笔记。
 助手：好的，星海科技的简称是星海，你负责平台组并汇报给老周。`,
+
+	`小林：今天我又用 Rust 写了一个后端服务。Rust 现在是我每天都在用的主力语言。`,
 }
 
 type fact struct {
 	Subject   string
 	Relations []string
 	Object    string
-	// Exact 要求实体名完全一致。默认允许包含匹配，
-	Exact bool
+	// Exact requires normalized entity names to match in full. By default,
+	// either name may be a substring of the other.
+	Exact      bool
+	Reinforced bool
 }
 
-// testPoint 是一个测试点：用 Query 查出结果，再和 Want、Reject 对照打分。
+// A testPoint defines a query and the criteria for scoring its results.
 type testPoint struct {
 	Name  string
 	Query []api.QueryInput
-	// Want 是必须命中的记忆。
+	// Want lists the facts the query should return.
 	Want []fact
-	// Reject 是不应出现的记忆，出现即扣分。
+	// Each returned fact in Reject lowers the score.
 	Reject []fact
-	// WantEmpty 表示这条查询应该什么都查不到。
+	// WantEmpty requires the query to return no memories.
 	WantEmpty bool
 }
 
@@ -113,7 +119,7 @@ var testPoints = []testPoint{
 		Want: []fact{
 			{Subject: "小林", Relations: []string{"任职于"}, Object: "星海科技"},
 		},
-		// 没合并时星海是独立节点，查询会原样返回「星海」，所以这里要严格比对。
+		// Match the alias exactly so the longer canonical name passes this check.
 		Reject: []fact{
 			{Subject: "小林", Relations: []string{"任职于"}, Object: "星海", Exact: true},
 		},
@@ -145,15 +151,10 @@ var testPoints = []testPoint{
 		WantEmpty: true,
 	},
 	{
-		Name:  "主语全量：全部出边",
+		Name:  "主语 Top-K 召回再次确认的 Rust 使用关系",
 		Query: []api.QueryInput{{Subject: "小林"}},
 		Want: []fact{
-			{Subject: "小林", Relations: []string{"不再使用", "曾使用"}, Object: "Go"},
-			{Subject: "小林", Relations: []string{"使用"}, Object: "Rust"},
-			{Subject: "小林", Relations: []string{"任职于"}, Object: "星海科技"},
-			{Subject: "小林", Relations: []string{"负责"}, Object: "平台组"},
-			{Subject: "小林", Relations: []string{"汇报给"}, Object: "老周"},
-			{Subject: "小林", Relations: []string{"居住于", "迁居至"}, Object: "成都"},
+			{Subject: "小林", Relations: []string{"使用"}, Object: "Rust", Reinforced: true},
 		},
 		Reject: []fact{
 			{Subject: "小林", Relations: []string{"使用"}, Object: "Go"},
@@ -185,12 +186,12 @@ func TestConversationEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("跳过集成测试：会真实调用模型")
 	}
-	prepareWorkDir(t)
+	dir := prepareWorkDir(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 
-	server := startServer(t, ctx)
+	server := startServer(t, ctx, dir)
 
 	for i, segment := range conversation {
 		post(t, ctx, server.URL+"/push", segment)
@@ -200,7 +201,9 @@ func TestConversationEndToEnd(t *testing.T) {
 	var total float64
 	for _, point := range testPoints {
 		result := query(t, ctx, server.URL+"/query", point)
-		checkResult(t, point, result)
+		if len(result.Memories) > api.DefaultTopK*len(point.Query) {
+			t.Errorf("测试点 %q 返回的记忆超过 Top-K 限制", point.Name)
+		}
 		hits, violations, score := point.score(result)
 		total += score
 
@@ -214,7 +217,7 @@ func TestConversationEndToEnd(t *testing.T) {
 	}
 }
 
-func prepareWorkDir(t *testing.T) {
+func prepareWorkDir(t *testing.T) string {
 	t.Helper()
 
 	config, err := os.ReadFile(filepath.Join("..", "..", "config.json"))
@@ -225,35 +228,58 @@ func prepareWorkDir(t *testing.T) {
 		t.Fatalf("读取 config.json 失败 (%T)", err)
 	}
 
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), config, 0o600); err != nil {
-		t.Fatalf("准备测试目录失败 (%T)", err)
+	// Keep the model connection but isolate scoring from local memory settings.
+	var cfg api.Config
+	if err := json.Unmarshal(config, &cfg); err != nil {
+		t.Fatalf("解析模型配置失败 (%T)", err)
 	}
-	t.Chdir(dir)
+	cfg.GomoryConfig = api.GomoryConfig{
+		TopK: api.DefaultTopK, ReinforcementRate: api.DefaultReinforcementRate,
+		DecayEnabled: true, ForgettingEnabled: true, ForgettingThreshold: api.DefaultForgettingThreshold,
+	}
+	return testDataDir(t, cfg)
 }
 
-func startServer(t *testing.T, ctx context.Context) *httptest.Server {
+func testDataDir(t *testing.T, cfg api.Config) string {
+	t.Helper()
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("编码测试配置失败 (%T)", err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), data, 0o600); err != nil {
+		t.Fatalf("准备测试目录失败 (%T)", err)
+	}
+	return dir
+}
+
+type testServer struct {
+	URL   string
+	Close func()
+}
+
+func startServer(t *testing.T, ctx context.Context, dir string) testServer {
 	t.Helper()
 
-	gomory = api.NewGomoryService()
-	if err := gomory.Start(ctx); err != nil {
+	service := api.NewGomoryService()
+	if err := service.StartWithPaths(ctx, filepath.Join(dir, "config.json"), dir); err != nil {
 		t.Fatalf("启动 Gomory 失败 (%T)", err)
 	}
-	// 先登记关闭数据库，再登记关闭服务：清理按后进先出执行，
-	// 这样先停掉服务再释放 gomory.db，临时目录才能删干净。
-	t.Cleanup(func() {
-		if err := gomory.Close(); err != nil {
-			t.Errorf("关闭 Gomory 失败 (%T)", err)
-		}
-	})
-
+	previous := gomory
+	gomory = service
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /push", handlePush)
 	mux.HandleFunc("POST /query", handleQuery)
-
 	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
-	return server
+	closeServer := sync.OnceFunc(func() {
+		server.Close()
+		gomory = previous
+		if err := service.Close(); err != nil {
+			t.Errorf("关闭 Gomory 失败 (%T)", err)
+		}
+	})
+	t.Cleanup(closeServer)
+	return testServer{URL: server.URL, Close: closeServer}
 }
 
 func post(t *testing.T, ctx context.Context, url, body string) []byte {
@@ -292,6 +318,7 @@ func query(t *testing.T, ctx context.Context, url string, point testPoint) query
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatalf("解码测试点 %q 的结果失败 (%T)", point.Name, err)
 	}
+	checkResult(t, point, result)
 	return result
 }
 
@@ -308,12 +335,29 @@ func checkResult(t *testing.T, point testPoint, result queryResult) {
 			t.Errorf("测试点 %q 的原文 %d 内容为空", point.Name, message.ID)
 		}
 	}
-	for _, mem := range result.Memories {
+	referenced := make(map[int]bool)
+	for i, mem := range result.Memories {
+		referenced[mem.SourceMessageID] = true
+		if mem.Weight < 0 || mem.Weight > 1 {
+			t.Errorf("测试点 %q 权重越界 %g", point.Name, mem.Weight)
+		}
+		// Batch queries concatenate independently ranked groups.
+		if len(point.Query) == 1 && i > 0 {
+			prev := result.Memories[i-1]
+			if mem.Weight > prev.Weight || (mem.Weight == prev.Weight && mem.Time > prev.Time) {
+				t.Errorf("测试点 %q 未按实际权重和更新时间降序排列", point.Name)
+			}
+		}
 		if _, ok := messageIDs[mem.SourceMessageID]; !ok {
 			t.Errorf("测试点 %q 的记忆找不到对应原文", point.Name)
 		}
 		if mem.Time <= 0 {
 			t.Errorf("测试点 %q 的记忆时间无效", point.Name)
+		}
+	}
+	for id := range messageIDs {
+		if !referenced[id] {
+			t.Errorf("测试点 %q 返回未被引用的原文 %d", point.Name, id)
 		}
 	}
 }
@@ -349,7 +393,8 @@ func containsFact(memories []resultMemory, want fact) bool {
 }
 
 func (f fact) matches(mem resultMemory) bool {
-	return entityMatch(f.Subject, mem.Subject, f.Exact) &&
+	return (!f.Reinforced || mem.Weight > graph.DefaultWeight) &&
+		entityMatch(f.Subject, mem.Subject, f.Exact) &&
 		entityMatch(f.Object, mem.Object, f.Exact) &&
 		slices.Contains(f.Relations, mem.Relation)
 }
