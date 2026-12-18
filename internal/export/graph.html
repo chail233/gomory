@@ -8,33 +8,68 @@
 <style>{{asset "graph.css"}}</style>
 </head>
 <body>
-<header>
-  <svg width="34" height="34" viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
-    <path d="M7 12 21 5 29 20 13 30 7 12 29 20" fill="none" stroke="currentColor" stroke-width="2"/>
-    <circle cx="7" cy="12" r="5"/><circle cx="21" cy="5" r="4"/><circle cx="29" cy="20" r="5"/><circle cx="13" cy="30" r="4"/>
-  </svg>
-  <strong>Gomory</strong><h1>知识图谱</h1>
-  <span id="counts"></span><time id="date"></time>
-</header>
 <main>
-  <aside>
-    <label>
-      <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-      <input id="search" type="search" placeholder="搜索实体或别名" aria-label="搜索实体或别名" autocomplete="off">
-    </label>
-    <div id="panel"></div>
-  </aside>
-  <section aria-label="知识图谱">
-    <div id="graph"></div>
-    <div id="empty" hidden><b>还没有实体</b><p>写入记忆后，重新导出即可查看图谱。</p></div>
-    <div id="legend">存储权重 <i></i> 弱 <i></i> 强</div>
-    <div id="controls">
-      <button id="minus" aria-label="缩小">−</button>
-      <button id="plus" aria-label="放大">+</button>
-      <button id="reset">重置视图</button>
+  <div id="graph" aria-label="知识图谱"></div>
+  <div id="empty" hidden><strong>还没有实体</strong><p>写入记忆后，重新导出即可查看图谱。</p></div>
+  <header>
+    <div class="brand">
+      <svg width="29" height="30" viewBox="0 0 30 30" aria-hidden="true">
+        <path fill="#ad9bff" d="M1 10 16 1l13 8-15 9z"/>
+        <path fill="#8168ed" d="M1 10 14 18v11L1 21z"/>
+        <path fill="#5944b6" d="M14 18 29 9v5l-10 6v2l10-6v5l-15 8z"/>
+      </svg>
+      <strong>Gomory</strong><h1>知识图谱</h1>
     </div>
-    <footer>拖动节点调整布局 · 滚轮缩放 · 点击实体或关系查看详情 · Esc 返回</footer>
-  </section>
+    <div id="finder">
+      <label class="surface">
+        <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+        <input id="search" type="search" placeholder="搜索实体或别名" aria-label="搜索实体或别名" autocomplete="off">
+        <kbd>/</kbd>
+      </label>
+      <div class="surface" id="results" hidden></div>
+    </div>
+    <nav class="surface">
+      <button id="settings" aria-label="图谱设置" title="图谱设置" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/></svg>
+      </button>
+      <button id="help" aria-label="操作指南" title="操作指南" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1.5 1-1.5 1.5-1.5 2.5m0 3h.01"/></svg>
+      </button>
+    </nav>
+  </header>
+  <div class="surface popover" id="options" hidden>
+    <strong>图谱设置</strong>
+    <label>实体名称<input type="checkbox" id="labels" checked></label>
+    <label>始终显示关系和箭头<input type="checkbox" id="relations"></label>
+    <label>按社群着色<input type="checkbox" id="groups" checked></label>
+    <p>节点大小表示连接数，连线粗细表示存储权重。社群由连接结构自动划分。</p>
+  </div>
+  <div class="surface popover" id="guide" hidden>
+    <strong>操作指南</strong>
+    <p>拖动空白处平移画布，滚轮缩放。拖动实体可调整它的位置。</p>
+    <p>点击实体或连线查看详情，双击实体只看一层邻居。</p>
+    <div>搜索实体 <kbd>/</kbd></div><div>关闭或返回全图 <kbd>Esc</kbd></div>
+  </div>
+  <button id="back" class="surface" hidden>← 返回全图</button>
+  <aside id="panel" class="surface" hidden>
+    <button id="close" aria-label="关闭详情"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+    <div id="detail"></div>
+  </aside>
+  <footer>
+    <div id="counts">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/></svg>
+      <span id="nodeCount"></span>
+      <svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="6" r="2.5"/><path d="M5 15.5v-2a4 4 0 0 1 4-4h6l2-2"/></svg>
+      <span id="edgeCount"></span>
+      <time id="date"></time>
+    </div>
+    <div class="surface" id="controls">
+      <button id="minus" aria-label="缩小"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <output id="scale">100%</output>
+      <button id="plus" aria-label="放大"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+      <button id="reset" aria-label="重置视图" title="重置视图"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+    </div>
+  </footer>
 </main>
 <script id="snapshot" type="application/json">{{.}}</script>
 <script type="text/plain">{{asset "echarts/NOTICE"}}
