@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"gomory/internal/api"
+	"gomory/internal/export"
 )
 
 var gomory *api.Gomory
@@ -25,11 +26,31 @@ func main() {
 	configPath := flag.String("config", api.DefaultConfigPath, "path to the JSON configuration file")
 	dataDir := flag.String("data-dir", api.DefaultDataDir, "directory containing gomory.db")
 	flag.StringVar(dataDir, "data", api.DefaultDataDir, "alias for --data-dir")
+	var output string
+	flag.Func("export", "write an offline graph snapshot to an HTML file and exit", func(path string) error {
+		if strings.TrimSpace(path) == "" {
+			return errors.New("missing HTML path")
+		}
+		output = path
+		return nil
+	})
 	shutdownTimeout := flag.Duration("shutdown-timeout", 30*time.Second, "maximum wait for active requests on shutdown")
 	shutdownOnEOF := flag.Bool("shutdown-on-stdin-close", false, "shut down when the parent closes the stdin pipe")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		log.Fatal("Unexpected positional arguments. Run with --help for usage.")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if output != "" {
+		if strings.TrimSpace(*dataDir) == "" {
+			log.Fatal("--data-dir must not be empty")
+		}
+		if err := export.HTML(ctx, *dataDir, output); err != nil {
+			log.Fatalf("Graph export failed: %v", err)
+		}
+		fmt.Println("Graph exported to", output)
+		return
 	}
 	if *port < 1 || *port > 65535 {
 		log.Fatal("--port must be between 1 and 65535")
@@ -41,8 +62,6 @@ func main() {
 		log.Fatal("--shutdown-timeout must be positive")
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	gomory = api.NewGomoryService()
 	err := gomory.StartWithPaths(ctx, *configPath, *dataDir)
 	if errors.Is(err, api.ErrConfigCreated) {

@@ -1,0 +1,58 @@
+:root {
+  color-scheme: dark;
+  --ink: #e5ecf5;
+  --muted: #94a6bd;
+  --border: #273448;
+  --mint: #69e2c2;
+  --card: #111c2c;
+  font: 14px/1.6 "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: #09101d;
+}
+* {box-sizing: border-box}
+body {margin: 0; height: 100dvh; display: flex; flex-direction: column}
+header, label, #legend, #controls, .row {display: flex; align-items: center}
+header {gap: 12px; background: #0e1726; padding: 16px 24px; border-bottom: 1px solid var(--border)}
+header svg, .back, .row:hover, b {color: var(--mint)}
+strong {font-size: 22px; letter-spacing: -.6px}
+h1 {font-size: 16px; font-weight: 500; border-left: 1px solid var(--border); margin: 0 10px; padding-left: 20px}
+time, footer, #legend, small, p, h3 {color: var(--muted); font-size: 13px; font-weight: normal}
+time {margin-left: auto; font-variant-numeric: tabular-nums}
+main {flex: 1; display: flex; min-height: 0}
+aside {width: clamp(275px, 23vw, 380px); background: #0d1624; border-right: 1px solid var(--border); display: flex; flex-direction: column}
+label {margin: 20px 18px 6px; padding: 10px 12px; gap: 10px; border-radius: 8px; color: var(--muted); background: var(--card); border: 1px solid var(--border)}
+label:focus-within {border-color: var(--mint)}
+input {background: transparent; color: var(--ink); font: inherit; border: none; outline: none; flex: 1; min-width: 0}
+#panel {overflow: auto; padding: 8px 18px 24px; overflow-wrap: anywhere; scrollbar-width: thin}
+h2 {font-size: 21px; margin: 12px 0}
+h3 {margin: 10px 0; padding-bottom: 8px; border-bottom: 1px solid var(--border)}
+button {background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 8px; border: none; border-radius: 6px}
+button:hover {background: #1c3042}
+.row {width: 100%; text-align: left; gap: 10px; padding-block: 10px}
+.row span {flex: 1}
+.row small {flex: none; font-variant-numeric: tabular-nums}
+.dot {width: 9px; height: 9px; border-radius: 50%; flex: none}
+section {position: relative; flex: 1; min-width: 0; background: radial-gradient(#253447 0.8px, transparent 1px) 0 0 / 24px 24px}
+#graph {position: absolute; inset: 0}
+#empty {position: absolute; top: 45%; width: 100%; text-align: center}
+#empty b {font-size: 20px}
+#controls, #legend {position: absolute; border: 1px solid var(--border); border-radius: 9px; background: #101c2cee}
+#controls {bottom: 22px; right: 22px; padding: 3px}
+#controls button {min-width: 38px; padding: 4px 9px; font-size: 19px}
+#controls #reset {font-size: 13px; border-left: 1px solid var(--border); border-radius: 0}
+#legend {left: 20px; top: 20px; padding: 7px 12px; gap: 8px; pointer-events: none}
+#legend i {background: #8eb4db; width: 23px; height: 1px; opacity: .5}
+#legend i+i {height: 4px; opacity: 1}
+footer {position: absolute; left: 20px; bottom: 32px; pointer-events: none; font-size: 12px}
+@media(max-width: 950px) {footer, time {display: none}}
+@media(max-width: 700px) {
+  header {padding: 10px; gap: 7px}
+  strong {font-size: 17px}
+  h1 {padding-left: 10px; margin: 0; font-size: 14px}
+  #counts {margin-left: auto; font-size: 12px}
+  main {flex-direction: column-reverse}
+  aside {width: 100%; height: 38%; border-top: 1px solid var(--border)}
+  label {margin: 10px 14px 0; padding: 5px 10px}
+  #legend {top: 8px; left: 8px; font-size: 11px}
+  #controls {bottom: 8px; right: 8px}
+}
