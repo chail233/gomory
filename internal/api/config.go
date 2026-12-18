@@ -40,6 +40,7 @@ type GomoryConfig struct {
 	ForgettingEnabled       bool    `json:"forgetting_enabled"`
 	ForgettingThreshold     float64 `json:"forgetting_threshold"`
 	ForgettingIntervalHours float64 `json:"forgetting_interval_hours,omitzero"`
+	MaxMemories             int     `json:"max_memories"`
 }
 
 func defaultConfig() Config {
@@ -114,6 +115,9 @@ func loadConfig(configPath string) (Config, error) {
 	}
 	if config.forgettingInterval() == 0 {
 		return config, errors.New("config: forgetting_interval_hours must be a positive, representable duration")
+	}
+	if config.MaxMemories < 0 {
+		return config, errors.New("config: max_memories must be a non-negative integer")
 	}
 	return config, nil
 }

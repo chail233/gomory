@@ -9,7 +9,8 @@ import (
 )
 
 func (g *Gomory) startForgetting(ctx context.Context) {
-	if !g.config.ForgettingEnabled || !g.config.DecayEnabled || g.config.ForgettingThreshold == 0 {
+	if !g.config.ForgettingEnabled || !g.config.DecayEnabled ||
+		(g.config.ForgettingThreshold == 0 && g.config.MaxMemories == 0) {
 		return
 	}
 	g.forget(ctx)
@@ -51,7 +52,7 @@ func (g *Gomory) forget(ctx context.Context) {
 		return
 	}
 	decay := memory.DecayContext{Now: time.Now().Unix(), HalfLifeSeconds: g.config.halfLifeSeconds()}
-	count, err := memory.ForgetWeakMemories(ctx, g.store, decay, g.config.ForgettingThreshold)
+	count, err := memory.ForgetWeakMemories(ctx, g.store, decay, g.config.ForgettingThreshold, g.config.MaxMemories)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("Automatic forgetting failed: %v", err)

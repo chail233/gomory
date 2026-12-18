@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"gomory/internal/graph"
 	"gomory/internal/memory"
 )
 
@@ -24,17 +25,20 @@ func TestForgettingConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	var template struct {
-		Enabled   bool    `json:"forgetting_enabled"`
-		Threshold float64 `json:"forgetting_threshold"`
-		Hours     float64 `json:"forgetting_interval_hours"`
+		Enabled     bool    `json:"forgetting_enabled"`
+		Threshold   float64 `json:"forgetting_threshold"`
+		Hours       float64 `json:"forgetting_interval_hours"`
+		MaxMemories *int    `json:"max_memories"`
 	}
-	if err := json.Unmarshal(data, &template); err != nil || !template.Enabled || template.Threshold != 0.05 || template.Hours != 24 {
+	if err := json.Unmarshal(data, &template); err != nil || !template.Enabled || template.Threshold != 0.05 || template.Hours != 24 ||
+		template.MaxMemories == nil || *template.MaxMemories != 0 {
 		t.Fatalf("unexpected template %+v, err %v", template, err)
 	}
 	for _, setting := range []string{
 		`"forgetting_enabled":1`, `"forgetting_threshold":-0.1`, `"forgetting_threshold":0.5`,
 		`"forgetting_interval_hours":0`, `"forgetting_interval_hours":-1`,
 		`"forgetting_interval_hours":1e-16`, `"forgetting_interval_hours":1e20`,
+		`"max_memories":-1`, `"max_memories":1.5`,
 	} {
 		if err := os.WriteFile(path, []byte(forgettingBase+","+setting+"}"), 0600); err != nil {
 			t.Fatal(err)
@@ -42,6 +46,102 @@ func TestForgettingConfig(t *testing.T) {
 		if _, err := loadConfig(path); err == nil {
 			t.Errorf("accepted %s", setting)
 		}
+	}
+}
+
+func TestForgettingLimitOnRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		g := startForgettingTest(t, dir, "")
+		add := func(source string, object graph.Entity) {
+			t.Helper()
+			if err := memory.ApplyMemoryChanges(g.store, t.Context(), source, memory.Changes{Additions: []memory.Memory{
+				{Subject: "A", Relation: "使用", Object: object},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		add("weak", "B")
+		add("old", "C")
+		if _, err := g.store.Exec(`UPDATE edge SET weight = CASE id WHEN 1 THEN 0.01 ELSE 0.9 END;
+			INSERT INTO node_alias SELECT id,'old-alias' FROM node WHERE entity='C'`); err != nil {
+			t.Fatal(err)
+		}
+		add("new", "D")
+		add("another", "E")
+		if _, err := g.store.Exec("UPDATE edge SET weight_updated_at=weight_updated_at-60*86400 WHERE id=2"); err != nil {
+			t.Fatal(err)
+		}
+		checkSources(t, g.store, "weak", "old", "new", "another")
+		if err := g.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// After removing the weak edge, only one more needs to go.
+		// The stored 0.9 has decayed to 0.225, weaker than both new edges.
+		g = startForgettingTest(t, dir, `,"max_memories":2`)
+		checkSources(t, g.store, "new", "another")
+		var leftovers int
+		err := g.store.QueryRow(`SELECT (SELECT count(*) FROM node WHERE entity='C') + (SELECT count(*) FROM node_alias)`).Scan(&leftovers)
+		if err != nil || leftovers != 0 {
+			t.Fatalf("orphaned endpoints or aliases: %d, err %v", leftovers, err)
+		}
+	})
+}
+
+func TestForgettingLimitWithoutThreshold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := startForgettingTest(t, t.TempDir(), `,"max_memories":2,"forgetting_threshold":0`)
+		if err := memory.ApplyMemoryChanges(g.store, t.Context(), "shared", memory.Changes{Additions: []memory.Memory{
+			{Subject: "A", Relation: "使用", Object: "B"},
+			{Subject: "C", Relation: "使用", Object: "D"},
+			{Subject: "E", Relation: "使用", Object: "F"},
+			{Subject: "G", Relation: "使用", Object: "H"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.store.Exec("UPDATE edge SET update_at=CASE id WHEN 1 THEN 3 WHEN 4 THEN 1 ELSE 2 END"); err != nil {
+			t.Fatal(err)
+		}
+		check := func(want string) {
+			t.Helper()
+			var ids string
+			if err := g.store.QueryRow("SELECT group_concat(id ORDER BY id) FROM edge").Scan(&ids); err != nil || ids != want {
+				t.Fatalf("got edges %q, want %q, err %v", ids, want, err)
+			}
+		}
+		check("1,2,3,4")
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		check("1,3")
+		checkSources(t, g.store, "shared")
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		check("1,3")
+	})
+}
+
+func TestForgettingLimitRollsBackThresholdDeletion(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	if _, err := store.Exec(`
+		UPDATE edge SET weight=0 WHERE id=1;
+		CREATE TRIGGER fail_limit BEFORE DELETE ON edge WHEN OLD.id != 1
+		BEGIN SELECT RAISE(ABORT, 'limit failed'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	decay := memory.DecayContext{Now: time.Now().Unix(), HalfLifeSeconds: 30 * 86400}
+	if n, err := memory.ForgetWeakMemories(ctx, store, decay, 0.05, 2); err == nil || n != 0 {
+		t.Fatalf("expected rollback, got deleted=%d, err %v", n, err)
+	}
+	var remaining int
+	if err := store.QueryRow("SELECT count(*) FROM edge").Scan(&remaining); err != nil || remaining != 4 {
+		t.Fatalf("expected all four edges after rollback, got %d, err %v", remaining, err)
+	}
+	if _, err := store.Exec("DROP TRIGGER fail_limit"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := memory.ForgetWeakMemories(ctx, store, decay, 0.05, 2); err != nil || n != 2 {
+		t.Fatalf("expected one deletion per rule, got deleted=%d, err %v", n, err)
 	}
 }
 
