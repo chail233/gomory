@@ -82,6 +82,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - uses: actions/download-artifact@v8
         with:
           name: gomory-${{ github.sha }}
@@ -102,10 +107,23 @@ jobs:
             echo "::error::Tag $TAG no longer points to the tested commit."
             exit 1
           fi
+          # Put release highlights below the title of an annotated tag.
+          previous=$(git describe --tags --match 'v[0-9]*' --abbrev=0 "$GITHUB_SHA^" 2>/dev/null || true)
+          notes=""
+          if [[ $(git cat-file -t "refs/tags/$TAG") == tag ]]; then
+            notes=$(git for-each-ref --format='%(contents:body)' "refs/tags/$TAG")
+          fi
+          if [[ -z "$notes" ]]; then
+            notes=$(git log --no-merges --format='- %s (%h)' "${previous:+$previous..}$GITHUB_SHA")
+          fi
+          printf '## 更新内容\n\n%s\n' "$notes" > release.md
+          if [[ -n "$previous" ]]; then
+            printf '\n[完整变更](%s/%s/compare/%s...%s)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$previous" "$TAG" >> release.md
+          fi
           flags=()
           if [[ "$TAG" == *-* ]]; then
             flags+=(--prerelease --latest=false)
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "$TAG" --generate-notes "${flags[@]}" \
+            --verify-tag --title "$TAG" --notes-file release.md "${flags[@]}" \
             gomory-linux-amd64 gomory-windows-amd64.exe SHA256SUMS
