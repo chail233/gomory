@@ -65,6 +65,7 @@
   assignColors();
   const color = n => $('groups').checked ? n.tint : palette[0];
   const chart = echarts.init($('graph'));
+  const motion = graphMotion(chart, byID);
   const model = () => chart.getModel().getSeriesByIndex(0);
   const zoom = () => model().coordinateSystem.getZoom();
   const mobile = () => chart.getWidth() <= 620;
@@ -105,7 +106,7 @@
   }
 
   // Solve only when changing graphs. Keep dragged positions across style updates.
-  function layout(root = null) {
+  function layout(root = null, seed = root || ranked[0]) {
     local = root;
     visible = root ? [root, ...root.neighbors] : nodes;
     const ids = new Set(visible.map(n => n.id));
@@ -116,7 +117,7 @@
     // Bound the quadratic cost of ECharts' force solver.
     if (visible.length > 500) {
       positions = groupedPositions();
-      draw(true);
+      draw(true, seed);
       return;
     }
     chart.setOption({animation: false, series: [{
@@ -140,14 +141,14 @@
       const stretch = Math.min(1.65, Math.max(0.65, aspect * span(1)/span(0)));
       positions = positions.map(([x,y]) => [x * stretch,y]);
     }
-    draw(true);
+    draw(true, seed);
   }
 
   function labelBudget(scale = zoom()) {
     const area = chart.getWidth() * chart.getHeight() * scale ** 2;
     return Math.min(visible.length, Math.max(5, Math.floor(area / 25500)));
   }
-  function draw(fresh = false) {
+  function draw(fresh = false, seed) {
     if (!fresh) {
       const data = model().getData();
       positions = visible.map((_,i) => data.getItemLayout(i));
@@ -158,15 +159,14 @@
     const data = visible.map((n,i) => {
       const active = n === selected || (relation && (n.id === relation.from || n.id === relation.to));
       const near = active || selected?.neighbors.has(n);
-      const dim = (selected || relation) && !near;
       const tint = color(n);
       const size = (dense ? 4 : 8) + Math.min(18, Math.sqrt(degree(n)) * (dense ? 2 : 5));
       return {
         id: n.id, name: n.entity, x: positions[i][0], y: positions[i][1],
         symbolSize: size + (active ? 4 : 0),
-        itemStyle: {color: tint, opacity: dim ? 0.17 : 1, borderWidth: active ? 5 : dense ? 0 : 1.5,
+        itemStyle: {color: tint, opacity: 1, borderWidth: active ? 5 : dense ? 0 : 1.5,
           borderColor: active ? tint + '40' : '#ffffff', shadowColor: tint + '40', shadowBlur: active ? 16 : dense ? 0 : 5},
-        label: {show: !!(near || (!dim && $('labels').checked && important.has(n))),
+        label: {show: !!(near || ($('labels').checked && important.has(n))),
           fontSize: active ? 15 : degree(n) > 2 ? 14 : 12, color: active ? '#211f37' : '#3d4055'}
       };
     });
@@ -178,7 +178,7 @@
         id: e.id, source: e.from, target: e.to, name: e.relation,
         symbol: ['none', show ? 'arrow' : 'none'], label: {show},
         lineStyle: {color: active ? '#7362be' : '#9298b2',
-          width: 0.7 + e.weight * 1.25, opacity: dim ? 0.09 : active ? 0.94 : 0.4 + e.weight * 0.4}
+          width: 0.7 + e.weight * 1.25, opacity: active ? 0.94 : 0.4 + e.weight * 0.4}
       };
     });
     const side = mobile() ? 48 : 96;
@@ -194,6 +194,7 @@
         itemStyle: {opacity: 1}, lineStyle: {color: '#6853c2', opacity: 1}},
       blur: {itemStyle: {opacity: 0.16}, lineStyle: {opacity: 0.07}}
     }]}, fresh);
+    motion.update(visible, links, selected, relation, seed);
     updateScale();
   }
   function updateScale() {
@@ -209,13 +210,15 @@
   $('plus').onclick = () => roam({zoom: 1.25, originX: chart.getWidth()/2, originY: chart.getHeight()/2});
 
   function focus(n) {
+    const target = Math.max(zoom(), Math.min(3, Math.sqrt(visible.length / 16)));
+    moveCamera(positions[visible.indexOf(n)], target, mobile() ? 0 : panel.offsetWidth, mobile() ? panel.offsetHeight : 0);
+  }
+  function moveCamera(point, target, right = 0, bottom = 0) {
     cancelAnimationFrame(frame);
-    const point = positions[visible.indexOf(n)];
     const [x,y] = chart.convertToPixel({seriesIndex: 0}, point);
-    const dx = (chart.getWidth() - (mobile() ? 0 : panel.offsetWidth))/2 - x;
-    const dy = (chart.getHeight() - (mobile() ? panel.offsetHeight : 0))/2 - y;
+    const dx = (chart.getWidth() - right)/2 - x;
+    const dy = (chart.getHeight() - bottom)/2 - y;
     const initial = zoom();
-    const target = Math.max(initial, Math.min(3, Math.sqrt(visible.length / 16)));
     const start = performance.now();
     const instant = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let last = 0;
@@ -223,7 +226,7 @@
       const t = instant ? 1 : Math.min(1, Math.max(0, (now-start)/290));
       const progress = 1 - (1-t)**3;
       roam({dx: dx*(progress-last), dy: dy*(progress-last)});
-      if (target > initial) {
+      if (target !== initial) {
         roam({zoom: (initial + (target-initial)*progress)/zoom(),
           originX: x + dx*progress, originY: y + dy*progress});
       }
@@ -260,6 +263,7 @@
   function clearSelection() {
     cancelAnimationFrame(frame);
     clearTimeout(clickTimer);
+    clearTimeout(zoomTimer);
     panel.hidden = true;
     selected = relation = null;
     camera = null;
@@ -269,7 +273,12 @@
     clearSelection();
     dismissMenus();
     search.value = '';
-    layout();
+    layout(null, local || ranked[0]);
+  }
+  function returnToGraph() {
+    if (!local) return reset();
+    clearSelection();
+    motion.collapse(visible, links, local, reset);
   }
   function show(title, caption, n) {
     camera ??= {center: model().coordinateSystem.getCenter(), zoom: zoom()};
@@ -285,7 +294,7 @@
   function neighborhood(n) {
     clearSelection();
     dismissMenus();
-    layout(n);
+    motion.collapse(visible, links, n, () => layout(n));
   }
   function node(n, locate = true) {
     clearTimeout(clickTimer);
@@ -390,16 +399,15 @@
         search.value = '';
         dismissMenus();
       } else if (!panel.hidden) $('close').click();
-      else if (local) reset();
+      else if (local) returnToGraph();
     }
   });
-  $('back').onclick = $('reset').onclick = reset;
+  $('back').onclick = $('reset').onclick = returnToGraph;
   $('close').onclick = () => {
     const previous = camera;
     clearSelection();
     draw();
-    if (previous) chart.setOption({series: [previous]});
-    updateScale();
+    if (previous) moveCamera(previous.center, previous.zoom);
   };
   chart.on('click', p => {
     clearTimeout(clickTimer);

@@ -13,7 +13,7 @@
 [hidden] {display: none !important}
 body {margin: 0; overflow: hidden}
 main {height: 100dvh; position: relative; background: radial-gradient(ellipse at 50% 45%, #fff, transparent 80%)}
-#graph {position: absolute; inset: 0; animation: reveal .55s ease-out}
+#graph {position: absolute; inset: 0}
 #empty {position: absolute; top: 45%; width: 100%; text-align: center}
 .surface {
   border: 1px solid #dedfe9; border-radius: 11px; background: #fffffff5;

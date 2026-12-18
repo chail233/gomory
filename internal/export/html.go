@@ -15,7 +15,7 @@ import (
 	"gomory/internal/storage/sqlite"
 )
 
-//go:embed graph.html graph.js graph.css echarts
+//go:embed graph.html graph.js motion.js graph.css echarts
 var assets embed.FS
 
 func HTML(ctx context.Context, dataDir, output string) error {
