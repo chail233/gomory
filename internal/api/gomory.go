@@ -44,9 +44,10 @@ type MemoryFact struct {
 }
 
 type UpdateInput struct {
-	History         string       `json:"history"`
-	NewMemories     []MemoryFact `json:"new_memories"`
-	RelatedMemories []MemoryFact `json:"related_memories"`
+	Types           map[graph.Entity]graph.EntityType `json:"entity_types"`
+	History         string                            `json:"history"`
+	NewMemories     []MemoryFact                      `json:"new_memories"`
+	RelatedMemories []MemoryFact                      `json:"related_memories"`
 }
 
 type MemoryAction struct {

@@ -63,7 +63,7 @@ func TestReinforceOnlyChangesWeight(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer g.Close()
-			if err := memory.ApplyMemoryChanges(g.store, ctx, "original", memory.Changes{Additions: []memory.Memory{
+			if err := memory.ApplyMemoryChanges(g.store, ctx, "original", memory.Changes{Types: map[graph.Entity]graph.EntityType{"小林": "Person", "Go": "Technology"}, Additions: []memory.Memory{
 				{Subject: "小林", Relation: "使用", Object: "Go"},
 			}}); err != nil {
 				t.Fatal(err)
@@ -71,7 +71,8 @@ func TestReinforceOnlyChangesWeight(t *testing.T) {
 			if _, err := g.store.Exec("UPDATE edge SET update_at=123"); err != nil {
 				t.Fatal(err)
 			}
-			const facts = `[{"subject":"小林","relation":"使用","object":"Go"}]`
+			const facts = `{"entities":[{"id":1,"name":"小林","type":"Person"},{"id":2,"name":"Go","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"使用","object":2}]}`
 			const plan = `{"actions":[{"action":"REINFORCE","edge_id":1}],"merges":[]}`
 			model := &scriptedModel{responses: []string{facts, plan, facts, plan}}
 			g.languageClient = model
@@ -106,7 +107,8 @@ func TestReinforceAfterMerge(t *testing.T) {
 			t.Fatal(err)
 		}
 		model := &scriptedModel{responses: []string{
-			`[{"subject":"A","relation":"使用","object":"B"}]`,
+			`{"entities":[{"id":1,"name":"A","type":"Person"},{"id":2,"name":"B","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"使用","object":2}]}`,
 			`{"actions":[` + actions + `],"merges":[{"target":"C","sources":["B"]}]}`,
 		}}
 		g := &Gomory{store: store, languageClient: model, config: defaultConfig().GomoryConfig}
@@ -146,6 +148,7 @@ func TestReinforcementRollsBackWithBatch(t *testing.T) {
 		t.Fatal("accepted stale reinforcement")
 	}
 	changes.Reinforcements[0] = edges[0]
+	changes.Types = map[graph.Entity]graph.EntityType{"D": "Technology"}
 	changes.Additions = []memory.Memory{{Subject: "A", Relation: "使用", Object: "D"}}
 	if _, err := store.Exec(`CREATE TRIGGER stop_after_reinforcement BEFORE INSERT ON edge
 		WHEN EXISTS (SELECT 1 FROM edge WHERE weight > 0.5)

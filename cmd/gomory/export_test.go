@@ -71,7 +71,7 @@ func TestExportCLI(t *testing.T) {
 		t.Fatal("expected empty graph")
 	}
 	_, err = db.Exec(`
- INSERT INTO node VALUES(1,'小林'),(2,'Go'),(3,'孤立</script><script>alert(1)</script>');
+ INSERT INTO node (id, entity) VALUES(1,'小林'),(2,'Go'),(3,'孤立</script><script>alert(1)</script>');
  INSERT INTO node_alias VALUES(1,'林');
  INSERT INTO source_message VALUES(1,'PRIVATE_MESSAGE');
  INSERT INTO edge(id,from_id,to_id,relation,weight,update_at,weight_updated_at,source_message_id)

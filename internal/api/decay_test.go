@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"gomory/internal/graph"
 	"gomory/internal/memory"
 )
 
@@ -85,7 +86,7 @@ func TestDecayBeforeTopK(t *testing.T) {
 			t.Fatal(err)
 		}
 		time.Sleep(60 * 24 * time.Hour)
-		if err := memory.ApplyMemoryChanges(g.store, ctx, "recent", memory.Changes{Additions: []memory.Memory{
+		if err := memory.ApplyMemoryChanges(g.store, ctx, "recent", memory.Changes{Types: map[graph.Entity]graph.EntityType{"D": "Technology"}, Additions: []memory.Memory{
 			{Subject: "A", Relation: "使用", Object: "D"},
 			{Subject: "D", Relation: "使用", Object: "B"},
 			{Subject: "A", Relation: "维护", Object: "B"},
@@ -113,7 +114,8 @@ func TestDecayBeforeTopK(t *testing.T) {
 func TestDecayThenReinforceAndReplace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		const facts = `[{"subject":"A","relation":"使用","object":"B"}]`
+		const facts = `{"entities":[{"id":1,"name":"A","type":"Person"},{"id":2,"name":"B","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"使用","object":2}]}`
 		g := &Gomory{store: testStore(t), config: defaultConfig().GomoryConfig, languageClient: &scriptedModel{responses: []string{
 			facts, `{"actions":[{"action":"REINFORCE","edge_id":1}],"merges":[]}`,
 			facts, `{"actions":[{"action":"UPDATE","edge_id":1,"subject":"A","relation":"维护","object":"B"}],"merges":[]}`,
@@ -162,7 +164,8 @@ func TestDecayMergeAndReinforce(t *testing.T) {
 		}
 		time.Sleep(30 * 24 * time.Hour)
 		g.languageClient = &scriptedModel{responses: []string{
-			`[{"subject":"A","relation":"使用","object":"B"}]`,
+			`{"entities":[{"id":1,"name":"A","type":"Person"},{"id":2,"name":"B","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"使用","object":2}]}`,
 			`{"actions":[{"action":"REINFORCE","edge_id":1},{"action":"REINFORCE","edge_id":4}],
 			  "merges":[{"target":"C","sources":["B"]}]}`,
 		}}

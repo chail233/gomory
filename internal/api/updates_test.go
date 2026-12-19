@@ -44,7 +44,7 @@ func testStore(t *testing.T) *sqlite.Store {
 	if err := store.Init(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := memory.ApplyMemoryChanges(store, t.Context(), "original", memory.Changes{Additions: []memory.Memory{
+	if err := memory.ApplyMemoryChanges(store, t.Context(), "original", memory.Changes{Types: map[graph.Entity]graph.EntityType{"A": "Person", "B": "Technology", "C": "Technology"}, Additions: []memory.Memory{
 		{Subject: "A", Relation: "使用", Object: "B"},
 		{Subject: "A", Relation: "喜欢", Object: "B"},
 		{Subject: "A", Relation: "推荐", Object: "B"},
@@ -134,7 +134,8 @@ type concurrentModel struct {
 
 func (m *concurrentModel) CompleteMessages(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion) (string, error) {
 	content := messages[len(messages)-1].OfUser.Content.OfString.Value
-	const facts = `[{"subject":"D","relation":"使用","object":"E"}]`
+	const facts = `{"entities":[{"id":1,"name":"D","type":"Person"},{"id":2,"name":"E","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"使用","object":2}]}`
 	switch content {
 	case "first":
 		return facts, nil
@@ -204,9 +205,8 @@ func TestConcurrentPushPlansAfterPreviousCommit(t *testing.T) {
 
 func TestPushMemoryActions(t *testing.T) {
 	model := &scriptedModel{responses: []string{
-		`[{"subject":"A","relation":"喜欢","object":"B"},
-		  {"subject":"D","relation":"维护","object":"E"},
-		  {"subject":"A","relation":"学习","object":"F"}]`,
+		`{"entities":[{"id":1,"name":"A","type":"Person"},{"id":2,"name":"B","type":"Technology"},{"id":3,"name":"D","type":"Person"},{"id":4,"name":"E","type":"Technology"},{"id":5,"name":"F","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"喜欢","object":2},{"subject":3,"relation":"维护","object":4},{"subject":1,"relation":"学习","object":5}]}`,
 		`{"actions":[{"action":"UPDATE","edge_id":1,"subject":"D","relation":"维护","object":"E"},
 		  {"action":"IGNORE","edge_id":2},
 		  {"action":"DELETE","edge_id":3},
@@ -298,7 +298,7 @@ func TestUpdateResetsWeightBeforeMerge(t *testing.T) {
 func TestRelatedMemoryScope(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
-	if err := memory.ApplyMemoryChanges(store, ctx, "old", memory.Changes{Additions: []memory.Memory{
+	if err := memory.ApplyMemoryChanges(store, ctx, "old", memory.Changes{Types: map[graph.Entity]graph.EntityType{"小林": "Person", "小周": "Person", "杭州": "Location", "成都": "Location"}, Additions: []memory.Memory{
 		{Subject: "小林", Relation: "居住于", Object: "杭州"},
 		{Subject: "小周", Relation: "居住于", Object: "成都"},
 	}}); err != nil {
@@ -307,7 +307,8 @@ func TestRelatedMemoryScope(t *testing.T) {
 	if _, err := store.Exec("INSERT INTO node_alias (node_id, alias) SELECT id, '林' FROM node WHERE entity = '小林'"); err != nil {
 		t.Fatal(err)
 	}
-	const facts = `[{"subject":"林","relation":"居住于","object":"成都"}]`
+	const facts = `{"entities":[{"id":1,"name":"林","type":"Person"},{"id":2,"name":"成都","type":"Location"}],
+		"memories":[{"subject":1,"relation":"居住于","object":2}]}`
 	model := &scriptedModel{responses: []string{
 		facts, `{"actions":[{"action":"DELETE","edge_id":1}],"merges":[]}`,
 		facts, `{"actions":[{"action":"UPDATE","edge_id":5,"subject":"小林","relation":"居住于","object":"成都"}],"merges":[]}`,
@@ -339,7 +340,7 @@ func TestRelatedMemoryScope(t *testing.T) {
 }
 
 func TestRejectInvalidActions(t *testing.T) {
-	input := UpdateInput{History: "A B"}
+	input := UpdateInput{History: "A B", NewMemories: []MemoryFact{{Subject: "A", Object: "B"}}}
 	edges := map[int]memory.StoredEdge{1: {ID: 1}}
 	for i, response := range []string{
 		`null`, `{}`, `[{}]`, `[{"action":"UNKNOWN"}]`,
@@ -368,8 +369,8 @@ func TestRejectInvalidActions(t *testing.T) {
 }
 
 func TestCombinedPlan(t *testing.T) {
-	const facts = `[{"subject":"A","relation":"维护","object":"B"},
-		{"subject":"B","relation":"等价于","object":"Beta"}]`
+	const facts = `{"entities":[{"id":1,"name":"A","type":"Person"},{"id":2,"name":"B","type":"Technology"},{"id":3,"name":"Beta","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"维护","object":2},{"subject":2,"relation":"等价于","object":3}]}`
 	// C only appears in the related edge from A.
 	const plan = `{
 		"actions":[
@@ -443,7 +444,7 @@ func TestIsolatedNodeCleanup(t *testing.T) {
 			if err != nil || len(edges) != 1 {
 				t.Fatalf("expected one edge to C, got %v, err %v", edges, err)
 			}
-			changes := memory.Changes{Deletions: edges}
+			changes := memory.Changes{Types: map[graph.Entity]graph.EntityType{"D": "Technology", "unused": "Technology"}, Deletions: edges}
 			wantNodes, wantAliases := "A,B,untouched", 0
 			switch action {
 			case "replace":
@@ -475,8 +476,8 @@ func TestIsolatedNodeCleanup(t *testing.T) {
 
 func TestMergeOnly(t *testing.T) {
 	g := &Gomory{store: testStore(t), languageClient: &scriptedModel{responses: []string{
-		`[{"subject":"B","relation":"等价于","object":"Beta"},
-		  {"subject":"小贝","relation":"等价于","object":"Beta"}]`,
+		`{"entities":[{"id":1,"name":"B","type":"Technology"},{"id":2,"name":"Beta","type":"Technology"},{"id":3,"name":"小贝","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"等价于","object":2},{"subject":3,"relation":"等价于","object":2}]}`,
 		`{"actions":[],"merges":[{"target":"Beta","sources":["B","小贝"]}]}`,
 	}}}
 	if err := g.Push(t.Context(), "alias"); err != nil {
@@ -522,7 +523,8 @@ func TestMergeGroupsCannotOverlapThroughAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &Gomory{store: store, languageClient: &scriptedModel{responses: []string{
-		`[{"subject":"B","relation":"等价于","object":"X"},{"subject":"AliasB","relation":"等价于","object":"Y"}]`,
+		`{"entities":[{"id":1,"name":"B","type":"Technology"},{"id":2,"name":"X","type":"Technology"},{"id":3,"name":"AliasB","type":"Technology"},{"id":4,"name":"Y","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"等价于","object":2},{"subject":3,"relation":"等价于","object":4}]}`,
 		`{"actions":[],"merges":[{"target":"X","sources":["B"]},{"target":"Y","sources":["AliasB"]}]}`,
 	}}}
 	if err := g.Push(t.Context(), "conflicting groups"); err == nil {
@@ -536,7 +538,8 @@ func TestMergeGroupsCannotOverlapThroughAliases(t *testing.T) {
 
 func TestOmittedActionsDoNotWrite(t *testing.T) {
 	model := &scriptedModel{responses: []string{
-		`[{"subject":"A","relation":"使用","object":"B"},{"subject":"A","relation":"了解","object":"Z"}]`,
+		`{"entities":[{"id":1,"name":"A","type":"Person"},{"id":2,"name":"B","type":"Technology"},{"id":3,"name":"Z","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"使用","object":2},{"subject":1,"relation":"了解","object":3}]}`,
 		`{"actions":[],"merges":[]}`,
 	}}
 	g := &Gomory{store: testStore(t), languageClient: model}
@@ -567,6 +570,7 @@ func TestActionRollbackAndNoOp(t *testing.T) {
 	}
 	changes.Updates[0].Edge.SourceMessageID++
 	changes.Updates[0].Replacement.Object = "D"
+	changes.Types = map[graph.Entity]graph.EntityType{"D": "Technology"}
 	if err := memory.ApplyMemoryChanges(store, ctx, "stale", changes); err == nil {
 		t.Fatal("accepted stale candidate")
 	}

@@ -13,13 +13,19 @@ import (
 	"github.com/openai/openai-go/v3"
 )
 
-func (g *Gomory) planChanges(ctx context.Context, history string, newMemories []memory.Memory) (memory.Changes, error) {
+func (g *Gomory) planChanges(ctx context.Context, history string, newMemories []memory.Memory, types map[graph.Entity]graph.EntityType) (memory.Changes, error) {
 	related, err := memory.QueryRelatedMemories(g.store, ctx, newMemories)
 	if err != nil {
 		return memory.Changes{}, fmt.Errorf("query related memories: %w", err)
 	}
-	input := UpdateInput{History: history, NewMemories: make([]MemoryFact, len(newMemories))}
+	input := UpdateInput{
+		History:     history,
+		NewMemories: make([]MemoryFact, len(newMemories)),
+		Types:       make(map[graph.Entity]graph.EntityType),
+	}
 	for i, fact := range newMemories {
+		input.Types[fact.Subject] = types[fact.Subject]
+		input.Types[fact.Object] = types[fact.Object]
 		input.NewMemories[i] = MemoryFact{Subject: fact.Subject, Relation: fact.Relation, Object: fact.Object}
 	}
 	edgesByID := make(map[int]memory.StoredEdge, len(related))
@@ -70,13 +76,13 @@ func decodeMemoryPlan(response string, input UpdateInput, candidates map[int]mem
 		if target, ok := canonical[name]; ok {
 			return target
 		}
-		if names[name] || strings.Contains(input.History, string(name)) {
+		if names[name] {
 			return name
 		}
 		return ""
 	}
 
-	changes := memory.Changes{Merges: plan.Merges}
+	changes := memory.Changes{Merges: plan.Merges, Types: input.Types}
 	seen := make(map[int]bool)
 	targets := make(map[memory.Memory]bool)
 	for i, action := range plan.Actions {

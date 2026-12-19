@@ -55,7 +55,7 @@ func TestForgettingLimitOnRestart(t *testing.T) {
 		g := startForgettingTest(t, dir, "")
 		add := func(source string, object graph.Entity) {
 			t.Helper()
-			if err := memory.ApplyMemoryChanges(g.store, t.Context(), source, memory.Changes{Additions: []memory.Memory{
+			if err := memory.ApplyMemoryChanges(g.store, t.Context(), source, memory.Changes{Types: map[graph.Entity]graph.EntityType{"A": "Person", object: "Technology"}, Additions: []memory.Memory{
 				{Subject: "A", Relation: "使用", Object: object},
 			}}); err != nil {
 				t.Fatal(err)
@@ -91,7 +91,7 @@ func TestForgettingLimitOnRestart(t *testing.T) {
 func TestForgettingLimitWithoutThreshold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := startForgettingTest(t, t.TempDir(), `,"max_memories":2,"forgetting_threshold":0`)
-		if err := memory.ApplyMemoryChanges(g.store, t.Context(), "shared", memory.Changes{Additions: []memory.Memory{
+		if err := memory.ApplyMemoryChanges(g.store, t.Context(), "shared", memory.Changes{Types: map[graph.Entity]graph.EntityType{"A": "Person", "B": "Technology", "C": "Person", "D": "Technology", "E": "Person", "F": "Technology", "G": "Person", "H": "Technology"}, Additions: []memory.Memory{
 			{Subject: "A", Relation: "使用", Object: "B"},
 			{Subject: "C", Relation: "使用", Object: "D"},
 			{Subject: "E", Relation: "使用", Object: "F"},
@@ -167,7 +167,7 @@ func TestForgettingOnRestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
 		g := startForgettingTest(t, dir, "")
-		if err := memory.ApplyMemoryChanges(g.store, t.Context(), "original", memory.Changes{Additions: []memory.Memory{
+		if err := memory.ApplyMemoryChanges(g.store, t.Context(), "original", memory.Changes{Types: map[graph.Entity]graph.EntityType{"A": "Person", "B": "Technology", "C": "Technology"}, Additions: []memory.Memory{
 			{Subject: "A", Relation: "使用", Object: "B"},
 			{Subject: "A", Relation: "使用", Object: "C"},
 		}}); err != nil {
@@ -240,7 +240,7 @@ func TestForgettingStopsWhenServiceIsReconfigured(t *testing.T) {
 
 func addWeakMemory(t *testing.T, g *Gomory) {
 	t.Helper()
-	if err := memory.ApplyMemoryChanges(g.store, t.Context(), "weak", memory.Changes{Additions: []memory.Memory{
+	if err := memory.ApplyMemoryChanges(g.store, t.Context(), "weak", memory.Changes{Types: map[graph.Entity]graph.EntityType{"A": "Person", "B": "Technology"}, Additions: []memory.Memory{
 		{Subject: "A", Relation: "使用", Object: "B"},
 	}}); err != nil {
 		t.Fatal(err)
@@ -303,7 +303,8 @@ func TestForgettingAfterReinforcement(t *testing.T) {
 			t.Fatalf("weak memory unavailable before cleanup: %+v, err %v", result, err)
 		}
 		g.languageClient = &scriptedModel{responses: []string{
-			`[{"subject":"A","relation":"使用","object":"B"}]`,
+			`{"entities":[{"id":1,"name":"A","type":"Person"},{"id":2,"name":"B","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"使用","object":2}]}`,
 			`{"actions":[{"action":"REINFORCE","edge_id":1}],"merges":[]}`,
 		}}
 		if err := g.Push(t.Context(), "confirmation"); err != nil {

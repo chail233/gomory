@@ -15,11 +15,11 @@ type EntityMerge struct {
 
 // Resolve all groups before moving any edges. Different names may already
 // resolve to one node through aliases, even across seemingly disjoint groups.
-func resolveMerges(ctx context.Context, tx *sql.Tx, groups []EntityMerge) (map[int]int, error) {
+func resolveMerges(ctx context.Context, tx *sql.Tx, groups []EntityMerge, types map[graph.Entity]graph.EntityType) (map[int]int, error) {
 	targets := make(map[int]int)
 	owners := make(map[int]int)
 	for i, group := range groups {
-		target, err := getOrCreateNode(ctx, tx, group.Target)
+		target, err := getOrCreateNode(ctx, tx, group.Target, types[group.Target])
 		if err != nil {
 			return nil, err
 		}
@@ -28,9 +28,14 @@ func resolveMerges(ctx context.Context, tx *sql.Tx, groups []EntityMerge) (map[i
 		}
 		owners[target.ID] = i
 		for _, name := range group.Sources {
-			source, err := getOrCreateNode(ctx, tx, name)
+			source, err := getOrCreateNode(ctx, tx, name, types[name])
 			if err != nil {
 				return nil, err
+			}
+			if source.Type != "" {
+				if err := assignType(ctx, tx, &target, source.Type); err != nil {
+					return nil, fmt.Errorf("merge %d: %w", i, err)
+				}
 			}
 			if owner, seen := owners[source.ID]; seen && owner != i {
 				return nil, fmt.Errorf("merge %d: overlapping source", i)

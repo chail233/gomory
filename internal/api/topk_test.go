@@ -59,7 +59,7 @@ func TestQueryTopK(t *testing.T) {
 	// change the first instance's limit.
 	defaults := start(`{` + base + `}`)
 	_, err := g.store.Exec(`
-		INSERT INTO node VALUES (1,'A'),(2,'B'),(3,'C'),(4,'D'),(5,'E'),(6,'F');
+		INSERT INTO node (id, entity) VALUES (1,'A'),(2,'B'),(3,'C'),(4,'D'),(5,'E'),(6,'F');
 		WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<14)
 		INSERT INTO source_message SELECT i, 'source ' || i FROM ids;
 		INSERT INTO edge (id,from_id,to_id,relation,update_at,source_message_id,weight) VALUES
@@ -70,7 +70,7 @@ func TestQueryTopK(t *testing.T) {
 			(5,1,4,'使用',50,5,0.95),
 			(6,5,2,'使用',900,6,0.8),
 			(7,6,2,'使用',100,7,0.8);
-		INSERT INTO node SELECT id, message FROM source_message WHERE id >= 8;
+		INSERT INTO node (id, entity) SELECT id, message FROM source_message WHERE id >= 8;
 		INSERT INTO edge (from_id,to_id,relation,update_at,source_message_id)
 			SELECT 1, id, '喜欢', 1, id FROM source_message WHERE id >= 8;`)
 	if err != nil {

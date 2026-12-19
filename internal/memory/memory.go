@@ -18,12 +18,12 @@ type Memory struct {
 	Time            int64 `json:"time"` // Unix seconds, stored as edge.update_at.
 }
 
-func resolveEndpoints(tx *sql.Tx, ctx context.Context, mem Memory) (int, int, error) {
-	subject, err := getOrCreateNode(ctx, tx, mem.Subject)
+func resolveEndpoints(tx *sql.Tx, ctx context.Context, mem Memory, types map[graph.Entity]graph.EntityType) (int, int, error) {
+	subject, err := getOrCreateNode(ctx, tx, mem.Subject, types[mem.Subject])
 	if err != nil {
 		return 0, 0, fmt.Errorf("resolve subject: %w", err)
 	}
-	object, err := getOrCreateNode(ctx, tx, mem.Object)
+	object, err := getOrCreateNode(ctx, tx, mem.Object, types[mem.Object])
 	if err != nil {
 		return 0, 0, fmt.Errorf("resolve object: %w", err)
 	}

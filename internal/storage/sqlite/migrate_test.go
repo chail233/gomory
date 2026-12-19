@@ -273,6 +273,7 @@ func TestEdgeWeightMigration(t *testing.T) {
 		t.Fatalf("existing weight must start decaying at migration time, got %d", weightTime)
 	}
 	checkInt(t, db, "SELECT update_at FROM edge WHERE id = 7", 123)
+	checkInt(t, db, "SELECT COUNT(*) FROM node WHERE entity_type IS NULL", 2)
 	execSQL(t, db, `INSERT INTO edge (id, from_id, to_id, relation, update_at, source_message_id)
 		VALUES (8, 2, 1, '喜欢', 456, 1)`)
 	checkInt(t, db, "SELECT count(*) FROM edge WHERE id IN (7, 8) AND weight = 0.5 AND typeof(weight) = 'real'", 2)

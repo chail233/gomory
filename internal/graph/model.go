@@ -1,6 +1,7 @@
 package graph
 
 type Entity string
+type EntityType string
 type Relation string
 
 const DefaultWeight float64 = 0.5
@@ -10,6 +11,7 @@ type Node struct {
 	OutgoingEdgeIDs []int
 	IncomingEdgeIDs []int
 	Entity          Entity
+	Type            EntityType
 	Alias           []string
 }
 

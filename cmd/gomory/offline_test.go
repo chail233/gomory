@@ -38,10 +38,11 @@ func offlineModel(t *testing.T) api.Config {
 				fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","refusal":"PRIVATE_REFUSAL"}}]}`)
 				return
 			}
-			content = `[{"subject":"小林","relation":"使用","object":"Go"},
-				{"subject":"小林","relation":"PRIVATE_RELATION","object":"Go"}]`
+			content = `{"entities":[{"id":1,"name":"小林","type":"Person"},{"id":2,"name":"Go","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"使用","object":2},{"subject":1,"relation":"PRIVATE_RELATION","object":2}]}`
 			if strings.Contains(input, "Rust") {
-				content = `[{"subject":"小林","relation":"使用","object":"Rust"}]`
+				content = `{"entities":[{"id":1,"name":"小林","type":"Person"},{"id":2,"name":"Rust","type":"Technology"}],
+		"memories":[{"subject":1,"relation":"使用","object":2}]}`
 			}
 		case llm.GetUpdatePrompt:
 			var plan api.UpdateInput

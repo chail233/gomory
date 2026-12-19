@@ -27,6 +27,7 @@ type MemoryUpdate struct {
 }
 
 type Changes struct {
+	Types             map[graph.Entity]graph.EntityType
 	Additions         []Memory
 	Updates           []MemoryUpdate
 	Deletions         []StoredEdge
@@ -101,7 +102,7 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 	}
 	defer tx.Rollback()
 
-	targets, err := resolveMerges(ctx, tx, changes.Merges)
+	targets, err := resolveMerges(ctx, tx, changes.Merges, changes.Types)
 	if err != nil {
 		return err
 	}
@@ -130,7 +131,7 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 	decay := DecayContext{Now: now, HalfLifeSeconds: changes.HalfLifeSeconds}
 	for _, update := range changes.Updates {
 		fact := update.Replacement
-		from, to, err := resolveEndpoints(tx, ctx, fact)
+		from, to, err := resolveEndpoints(tx, ctx, fact, changes.Types)
 		if err != nil {
 			return err
 		}
@@ -185,7 +186,7 @@ func ApplyMemoryChanges(store *sqlite.Store, ctx context.Context, source string,
 		return err
 	}
 	for _, fact := range changes.Additions {
-		from, to, err := resolveEndpoints(tx, ctx, fact)
+		from, to, err := resolveEndpoints(tx, ctx, fact, changes.Types)
 		if err != nil {
 			return err
 		}

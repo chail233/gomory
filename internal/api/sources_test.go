@@ -57,7 +57,7 @@ func TestSourceCleanupOnLastReference(t *testing.T) {
 
 	apply(memory.Changes{Deletions: edges[1:]})
 	checkSources(t, store, "original")
-	apply(memory.Changes{Updates: []memory.MemoryUpdate{{
+	apply(memory.Changes{Types: map[graph.Entity]graph.EntityType{"D": "Technology"}, Updates: []memory.MemoryUpdate{{
 		Edge: edges[0], Replacement: memory.Memory{Subject: "A", Relation: "使用", Object: "D"},
 	}}})
 	checkSources(t, store, "replacement")
@@ -75,7 +75,7 @@ func TestSourceCleanupOnMerge(t *testing.T) {
 	ctx := t.Context()
 	for _, name := range []graph.Entity{"D", "E"} {
 		fact := memory.Memory{Subject: "A", Relation: "使用", Object: name}
-		if err := memory.ApplyMemoryChanges(store, ctx, string(name), memory.Changes{Additions: []memory.Memory{fact}}); err != nil {
+		if err := memory.ApplyMemoryChanges(store, ctx, string(name), memory.Changes{Types: map[graph.Entity]graph.EntityType{name: "Technology"}, Additions: []memory.Memory{fact}}); err != nil {
 			t.Fatal(err)
 		}
 	}

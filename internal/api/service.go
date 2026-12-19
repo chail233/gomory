@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
-	"gomory/internal/graph"
 	"gomory/internal/llm"
 	"gomory/internal/memory"
 	"gomory/internal/storage/sqlite"
@@ -14,7 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/openai/openai-go/v3"
@@ -85,6 +84,7 @@ func (g *Gomory) Close() error {
 func (g *Gomory) Push(ctx context.Context, history string) error {
 	messages := []openai.ChatCompletionMessageParamUnion{
 		openai.SystemMessage(llm.GetMemoryPrompt),
+		openai.SystemMessage(memory.GetEntityTypes()),
 		openai.SystemMessage(memory.GetRelations()),
 		openai.UserMessage(history),
 	}
@@ -92,24 +92,9 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 	if err != nil {
 		return err
 	}
-	var mems []memory.Memory
-	err = json.Unmarshal([]byte(response), &mems)
+	newMemories, types, err := decodeExtraction(response)
 	if err != nil {
 		return err
-	}
-	newMemories := make([]memory.Memory, 0, len(mems))
-	for _, mem := range mems {
-		subject := graph.Entity(strings.TrimSpace(string(mem.Subject)))
-		object := graph.Entity(strings.TrimSpace(string(mem.Object)))
-		if subject == "" || mem.Relation == "" || object == "" {
-			log.Println("memory missing subject, relation, or object")
-			continue
-		}
-		if !memory.InRelations(mem.Relation) {
-			log.Println("Skip memory: unsupported relation")
-			continue
-		}
-		newMemories = append(newMemories, memory.Memory{Subject: subject, Relation: mem.Relation, Object: object})
 	}
 	if len(newMemories) == 0 {
 		return nil
@@ -122,7 +107,16 @@ func (g *Gomory) Push(ctx context.Context, history string) error {
 		return err
 	}
 
-	changes, err := g.planChanges(ctx, history, newMemories)
+	if err := memory.FilterEntityTypes(ctx, g.store, types); err != nil {
+		return err
+	}
+	newMemories = slices.DeleteFunc(newMemories, func(m memory.Memory) bool {
+		return types[m.Subject] == "" || types[m.Object] == ""
+	})
+	if len(newMemories) == 0 {
+		return nil
+	}
+	changes, err := g.planChanges(ctx, history, newMemories, types)
 	if err != nil {
 		return err
 	}
