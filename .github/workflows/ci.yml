@@ -39,7 +39,7 @@ jobs:
 
       - name: Check formatting
         run: |
-          files=$(gofmt -l cmd internal)
+          files=$(gofmt -l cmd internal tests)
           if [[ -n "$files" ]]; then
             echo "Run gofmt -w on these files:"
             echo "$files"

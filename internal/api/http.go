@@ -1,4 +1,4 @@
-package main
+package api
 
 import (
 	"encoding/json/v2"
@@ -10,7 +10,14 @@ import (
 
 const maxBodyBytes = 5 << 20
 
-func handlePush(w http.ResponseWriter, r *http.Request) {
+func (g *Gomory) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /push", g.handlePush)
+	mux.HandleFunc("POST /query", g.handleQuery)
+	return mux
+}
+
+func (g *Gomory) handlePush(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -22,7 +29,7 @@ func handlePush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Request body is empty: ", http.StatusBadRequest)
 		return
 	}
-	err = gomory.Push(r.Context(), string(data))
+	err = g.Push(r.Context(), string(data))
 	if err != nil {
 		log.Printf("Push failed (%T)", err)
 		http.Error(w, "Error pushing data", http.StatusInternalServerError)
@@ -35,7 +42,7 @@ func handlePush(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func handleQuery(w http.ResponseWriter, r *http.Request) {
+func (g *Gomory) handleQuery(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -47,7 +54,7 @@ func handleQuery(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Request body is empty: ", http.StatusBadRequest)
 		return
 	}
-	result, err := gomory.Query(r.Context(), string(data))
+	result, err := g.Query(r.Context(), string(data))
 	if err != nil {
 		log.Printf("Query failed (%T)", err)
 		http.Error(w, "Error querying data", http.StatusInternalServerError)

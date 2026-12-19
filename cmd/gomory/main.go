@@ -19,8 +19,6 @@ import (
 	"gomory/internal/export"
 )
 
-var gomory *api.Gomory
-
 func main() {
 	port := flag.Int("port", 2333, "HTTP port on 127.0.0.1 (1-65535)")
 	configPath := flag.String("config", api.DefaultConfigPath, "path to the JSON configuration file")
@@ -62,7 +60,7 @@ func main() {
 		log.Fatal("--shutdown-timeout must be positive")
 	}
 
-	gomory = api.NewGomoryService()
+	gomory := api.NewGomoryService()
 	err := gomory.StartWithPaths(ctx, *configPath, *dataDir)
 	if errors.Is(err, api.ErrConfigCreated) {
 		log.Fatal(api.ErrConfigCreated)
@@ -78,7 +76,7 @@ func main() {
 		}()
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
-	serveErr := serve(ctx, addr, *shutdownTimeout)
+	serveErr := serve(ctx, addr, *shutdownTimeout, gomory.Handler())
 	closeErr := gomory.Close()
 	if closeErr != nil {
 		log.Printf("Database close failed (%T)", closeErr)
@@ -89,16 +87,13 @@ func main() {
 	log.Println("Gomory stopped")
 }
 
-func serve(ctx context.Context, addr string, timeout time.Duration) error {
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /push", handlePush)
-	mux.HandleFunc("POST /query", handleQuery)
+func serve(ctx context.Context, addr string, timeout time.Duration, handler http.Handler) error {
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		log.Printf("Cannot listen on %s (%T)", addr, err)
 		return err
 	}
-	server := &http.Server{Handler: mux}
+	server := &http.Server{Handler: handler}
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- server.Serve(listener) }()
 	log.Printf("Server started at %s", addr)

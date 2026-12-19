@@ -57,14 +57,19 @@ func (g *Gomory) StartWithPaths(ctx context.Context, configPath, dataDir string)
 		db.Close()
 		return err
 	}
+	return g.StartWith(ctx, config.GomoryConfig, store, llmClient)
+}
+
+// StartWith takes ownership of an initialized store and uses the supplied model.
+func (g *Gomory) StartWith(ctx context.Context, config GomoryConfig, store *sqlite.Store, client llm.Completer) error {
 	// A previous worker must stop before this instance switches stores or settings.
 	if err := g.Close(); err != nil {
-		db.Close()
+		store.Close()
 		return err
 	}
 	g.stopForgetting = nil
-	g.config = config.GomoryConfig
-	g.languageClient = llmClient
+	g.config = config
+	g.languageClient = client
 	g.store = store
 	g.startForgetting(ctx)
 	log.Println("Gomory started")

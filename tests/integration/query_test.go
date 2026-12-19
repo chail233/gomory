@@ -1,64 +1,84 @@
-package api
+package integration
 
 import (
-	"encoding/json/v2"
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
+	"gomory/internal/api"
 	"gomory/internal/memory"
 )
 
-func TestTopKConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	if _, err := loadConfig(path); !errors.Is(err, ErrConfigCreated) {
-		t.Fatalf("creating template: %v", err)
+func TestQueryEdgeWeights(t *testing.T) {
+	store := seededStore(t)
+	g := startService(t, store, nil, api.GomoryConfig{})
+	if _, err := store.Exec("UPDATE edge SET weight = CASE id WHEN 1 THEN 0.875 WHEN 2 THEN 0 WHEN 3 THEN 1 ELSE weight END"); err != nil {
+		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	for _, tc := range []struct {
+		query string
+		want  []float64
+	}{
+		{`[{"subject":"A"}]`, []float64{1, 0.875, 0.5, 0}},
+		{`[{"object":"B"}]`, []float64{1, 0.875, 0}},
+		{`[{"subject":"A","relation":"使用"}]`, []float64{0.875, 0.5}},
+		{`[{"object":"B","relation":"使用"}]`, []float64{0.875}},
+		{`[{"subject":"A","object":"B"}]`, []float64{1, 0.875, 0}},
+	} {
+		result, err := g.Query(t.Context(), tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []float64
+		for _, mem := range result.Memories {
+			got = append(got, mem.Weight)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got weights %v, want %v", tc.query, got, tc.want)
+		}
+	}
+	edges, err := memory.QueryRelatedMemories(store, t.Context(), []memory.Memory{{Subject: "A", Object: "B"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var template struct {
-		TopK int `json:"top_k"`
+	var got []float64
+	for _, edge := range edges {
+		got = append(got, edge.Weight)
 	}
-	if err := json.Unmarshal(data, &template); err != nil || template.TopK != 10 {
-		t.Errorf("expected top_k=10 in template, got %d, err %v", template.TopK, err)
+	if !slices.Equal(got, []float64{0.875, 0, 1, 0.5}) {
+		t.Errorf("unexpected related weights: %v", got)
 	}
-	for _, value := range []string{"0", "-1", "1.5", `"bad"`} {
-		config := fmt.Sprintf(`{"base_url":"http://localhost","api_key":"test","model":"test","top_k":%s}`, value)
-		if err := os.WriteFile(path, []byte(config), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := loadConfig(path); err == nil {
-			t.Errorf("accepted invalid top_k %s", value)
-		}
+}
+
+func TestQueryMissingNodesIsReadOnly(t *testing.T) {
+	store := seededStore(t)
+	g := startService(t, store, nil, api.GomoryConfig{})
+	if _, err := store.Exec("PRAGMA query_only = ON"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := g.Query(t.Context(), `[
+		{"subject":"missing"},
+		{"object":"missing"},
+		{"subject":"missing","relation":"使用"},
+		{"object":"missing","relation":"使用"},
+		{"subject":"missing","object":"B"},
+		{"subject":"A","object":"missing"}
+	]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Memories) != 0 || len(result.Messages) != 0 {
+		t.Fatal("unknown endpoints should return no matches")
 	}
 }
 
 func TestQueryTopK(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "config.json")
-	const base = `"base_url":"http://localhost","api_key":"test","model":"test"`
-	start := func(config string) *Gomory {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(config), 0600); err != nil {
-			t.Fatal(err)
-		}
-		g := NewGomoryService()
-		if err := g.StartWithPaths(t.Context(), path, dir); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { g.Close() })
-		return g
-	}
-	g := start(`{` + base + `,"top_k":2}`)
+	g := startConfigured(t, dir, `,"top_k":2`)
+	store := openStore(t, dir)
 	// A second instance using the same data and an older config must not
 	// change the first instance's limit.
-	defaults := start(`{` + base + `}`)
-	_, err := g.store.Exec(`
+	defaults := startConfigured(t, dir, "")
+	_, err := store.Exec(`
 		INSERT INTO node (id, entity) VALUES (1,'A'),(2,'B'),(3,'C'),(4,'D'),(5,'E'),(6,'F');
 		WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<14)
 		INSERT INTO source_message SELECT i, 'source ' || i FROM ids;
@@ -106,7 +126,7 @@ func TestQueryTopK(t *testing.T) {
 	if err != nil || len(result.Memories) != 10 {
 		t.Errorf("missing top_k: got %d memories, want 10, err %v", len(result.Memories), err)
 	}
-	related, err := memory.QueryRelatedMemories(g.store, t.Context(), []memory.Memory{{Subject: "A"}})
+	related, err := memory.QueryRelatedMemories(store, t.Context(), []memory.Memory{{Subject: "A"}})
 	if err != nil || len(related) != 12 {
 		t.Errorf("planning should see all 12 edges, got %d, err %v", len(related), err)
 	}

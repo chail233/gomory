@@ -187,3 +187,15 @@ Gomory 在启动时和每次定时清理时，按同一时刻的实际权重检�
 | `edge` | 有方向的关系，含存储权重、权重更新时间、事实更新时间和来源消息 ID |
 | `source_message` | 写入时的原始对话 |
 | `node_alias` | 别名与规范节点的关联 |
+
+## 测试
+
+在仓库根目录运行 `go test -short ./...` 可以执行全部离线测试，无需模型配置。
+
+| 命令 | 范围 |
+| --- | --- |
+| `go test ./internal/...` | 各包的单元测试和 SQLite 迁移测试 |
+| `go test ./tests/integration/...` | 服务、记忆图谱与 SQLite 的协作，包括并发写入、回滚和定时清理 |
+| `go test -short ./tests/e2e/...` | 使用本地模拟模型验证 HTTP 接口，并构建命令行程序验证 HTML 导出 |
+
+真实模型测试会读取仓库根目录的 `config.json` 并向配置的服务发送测试对话，可能产生费用。可用 `go test -v -count=1 -timeout 20m ./tests/e2e -run '^TestConversationEndToEnd$'` 单独运行。不加 `-short` 运行全套测试时，存在该配置文件也会触发真实模型调用。

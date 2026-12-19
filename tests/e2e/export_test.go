@@ -1,11 +1,10 @@
-package main
+package e2e
 
 import (
 	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
-	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,17 +12,17 @@ import (
 	"time"
 
 	"gomory/internal/storage/sqlite"
+
+	_ "modernc.org/sqlite"
 )
 
 func TestExportCLI(t *testing.T) {
-	if os.Getenv("GOMORY_EXPORT_TEST") == "1" {
-		os.Args = append([]string{"gomory"}, flag.Args()...)
-		flag.CommandLine = flag.NewFlagSet("gomory", flag.ExitOnError)
-		main()
-		return
-	}
-
 	dir := t.TempDir()
+	binary := filepath.Join(dir, "gomory.exe")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../../cmd/gomory")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build gomory: %v\n%s", err, output)
+	}
 	data := filepath.Join(dir, "data #1")
 	if err := os.Mkdir(data, 0700); err != nil {
 		t.Fatal(err)
@@ -33,9 +32,8 @@ func TestExportCLI(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestExportCLI$", "--", "--data-dir", data, "--export", target)
+		cmd := exec.CommandContext(ctx, binary, "--data-dir", data, "--export", target)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOMORY_EXPORT_TEST=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Log(string(out))

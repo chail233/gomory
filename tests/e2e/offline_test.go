@@ -1,10 +1,11 @@
-package main
+package e2e
 
 import (
 	"bytes"
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -113,9 +114,13 @@ func TestPushAndQueryOffline(t *testing.T) {
 		t.Fatal("再次确认应只增强记忆，保留原文和事实时间")
 	}
 
-	w := httptest.NewRecorder()
-	handlePush(w, httptest.NewRequest(http.MethodPost, "/push", strings.NewReader("PRIVATE_INPUT")))
-	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "PRIVATE_") {
+	resp, err := http.Post(server.URL+"/push", "text/plain", strings.NewReader("PRIVATE_INPUT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusInternalServerError || bytes.Contains(body, []byte("PRIVATE_")) {
 		t.Error("模型拒绝时应返回通用错误")
 	}
 }
