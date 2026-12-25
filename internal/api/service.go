@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"gomory/internal/llm"
+	"gomory/internal/llm/openai"
 	"gomory/internal/memory"
 	"gomory/internal/storage/sqlite"
 	"log"
@@ -15,8 +16,6 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
-
-	"github.com/openai/openai-go/v3"
 )
 
 const DefaultDataDir = "."
@@ -52,7 +51,7 @@ func (g *Gomory) StartWithPaths(ctx context.Context, configPath, dataDir string)
 		return err
 	}
 
-	llmClient, err := llm.NewClient(config.BaseURL, config.APIKey, config.Model)
+	llmClient, err := openai.NewOpenAIClient(config.BaseURL, config.APIKey, config.Model)
 	if err != nil {
 		db.Close()
 		return err
@@ -87,7 +86,7 @@ func (g *Gomory) Close() error {
 }
 
 func (g *Gomory) Push(ctx context.Context, history string) error {
-	messages := []openai.ChatCompletionMessageParamUnion{
+	messages := []openai.Message{
 		openai.SystemMessage(llm.GetMemoryPrompt),
 		openai.SystemMessage(memory.GetEntityTypes()),
 		openai.SystemMessage(memory.GetRelations()),

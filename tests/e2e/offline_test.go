@@ -21,13 +21,23 @@ import (
 func offlineModel(t *testing.T) api.Config {
 	t.Helper()
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer offline" {
+			http.Error(w, "unexpected model endpoint or credentials", http.StatusBadRequest)
+			return
+		}
 		var req struct {
+			Model    string `json:"model"`
 			Messages []struct {
+				Role    string `json:"role"`
 				Content string `json:"content"`
 			} `json:"messages"`
 		}
-		if err := json.UnmarshalRead(r.Body, &req); err != nil || len(req.Messages) == 0 {
+		if err := json.UnmarshalRead(r.Body, &req); err != nil || req.Model != "test" || len(req.Messages) < 2 {
 			http.Error(w, "invalid chat request", http.StatusBadRequest)
+			return
+		}
+		if req.Messages[0].Role != "system" || req.Messages[len(req.Messages)-1].Role != "user" {
+			http.Error(w, "invalid message roles", http.StatusBadRequest)
 			return
 		}
 		input := req.Messages[len(req.Messages)-1].Content

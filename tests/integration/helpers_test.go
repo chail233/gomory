@@ -12,10 +12,9 @@ import (
 	"gomory/internal/api"
 	"gomory/internal/graph"
 	"gomory/internal/llm"
+	"gomory/internal/llm/openai"
 	"gomory/internal/memory"
 	"gomory/internal/storage/sqlite"
-
-	"github.com/openai/openai-go/v3"
 )
 
 type scriptedModel struct {
@@ -23,11 +22,11 @@ type scriptedModel struct {
 	inputs    []string
 }
 
-func (m *scriptedModel) CompleteMessages(_ context.Context, messages []openai.ChatCompletionMessageParamUnion) (string, error) {
+func (m *scriptedModel) CompleteMessages(_ context.Context, messages []openai.Message) (string, error) {
 	if len(m.responses) == 0 {
 		return "", fmt.Errorf("unexpected model call")
 	}
-	m.inputs = append(m.inputs, messages[len(messages)-1].OfUser.Content.OfString.Value)
+	m.inputs = append(m.inputs, messages[len(messages)-1].Content)
 	result := m.responses[0]
 	m.responses = m.responses[1:]
 	return result, nil

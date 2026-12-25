@@ -8,9 +8,8 @@ import (
 
 	"gomory/internal/graph"
 	"gomory/internal/llm"
+	"gomory/internal/llm/openai"
 	"gomory/internal/memory"
-
-	"github.com/openai/openai-go/v3"
 )
 
 func (g *Gomory) planChanges(ctx context.Context, history string, newMemories []memory.Memory, types map[graph.Entity]graph.EntityType) (memory.Changes, error) {
@@ -40,7 +39,7 @@ func (g *Gomory) planChanges(ctx context.Context, history string, newMemories []
 	if err != nil {
 		return memory.Changes{}, fmt.Errorf("encode memory update input: %w", err)
 	}
-	response, err := g.languageClient.CompleteMessages(ctx, []openai.ChatCompletionMessageParamUnion{
+	response, err := g.languageClient.CompleteMessages(ctx, []openai.Message{
 		openai.SystemMessage(llm.GetUpdatePrompt),
 		openai.SystemMessage(memory.GetRelations()),
 		openai.UserMessage(string(payload)),

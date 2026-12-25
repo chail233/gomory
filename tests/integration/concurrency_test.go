@@ -8,8 +8,7 @@ import (
 	"time"
 
 	"gomory/internal/api"
-
-	"github.com/openai/openai-go/v3"
+	"gomory/internal/llm/openai"
 )
 
 type concurrentModel struct {
@@ -18,8 +17,8 @@ type concurrentModel struct {
 	releaseFirst    chan struct{}
 }
 
-func (m *concurrentModel) CompleteMessages(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion) (string, error) {
-	content := messages[len(messages)-1].OfUser.Content.OfString.Value
+func (m *concurrentModel) CompleteMessages(ctx context.Context, messages []openai.Message) (string, error) {
+	content := messages[len(messages)-1].Content
 	const facts = `{"entities":[{"id":1,"name":"D","type":"Person"},{"id":2,"name":"E","type":"Technology"}],
 		"memories":[{"subject":1,"relation":"使用","object":2}]}`
 	switch content {
