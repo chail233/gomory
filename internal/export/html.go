@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"text/template"
 
 	"gomory/internal/storage/sqlite"
 )
@@ -52,13 +51,22 @@ func render(w io.Writer, snapshot *sqlite.Snapshot) error {
 	if err != nil {
 		return err
 	}
-	asset := func(name string) (string, error) {
-		b, err := assets.ReadFile(name)
-		return string(b), err
-	}
-	page, err := template.New("graph.html").Funcs(template.FuncMap{"asset": asset}).ParseFS(assets, "graph.html")
+	page, err := assets.ReadFile("graph.html")
 	if err != nil {
 		return err
 	}
-	return page.Execute(w, string(data))
+	// Replace only markers in the original page, never in snapshot or asset content.
+	pairs := []string{"{{.}}", string(data)}
+	for _, name := range []string{
+		"graph.css", "echarts/NOTICE", "echarts/LICENSE", "echarts/licenses/LICENSE-d3",
+		"echarts/echarts.min.js", "motion.js", "graph.js",
+	} {
+		content, err := assets.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		pairs = append(pairs, `{{asset "`+name+`"}}`, string(content))
+	}
+	_, err = strings.NewReplacer(pairs...).WriteString(w, string(page))
+	return err
 }

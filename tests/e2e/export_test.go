@@ -65,11 +65,15 @@ func TestExportCLI(t *testing.T) {
 	if err := run("empty.html"); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(read(filepath.Join(dir, "empty.html")), []byte(`"nodes":[]`)) {
+	empty := read(filepath.Join(dir, "empty.html"))
+	if bytes.Contains(empty, []byte("{{asset ")) || bytes.Contains(empty, []byte("{{.}}")) {
+		t.Fatal("unresolved HTML placeholder")
+	}
+	if !bytes.Contains(empty, []byte(`"nodes":[]`)) {
 		t.Fatal("expected empty graph")
 	}
 	_, err = db.Exec(`
- INSERT INTO node (id, entity) VALUES(1,'小林'),(2,'Go'),(3,'孤立</script><script>alert(1)</script>');
+ INSERT INTO node (id, entity) VALUES(1,'小林'),(2,'Go{{.}}'),(3,'孤立</script><script>alert(1)</script>');
  INSERT INTO node_alias VALUES(1,'林');
  INSERT INTO source_message VALUES(1,'PRIVATE_MESSAGE');
  INSERT INTO edge(id,from_id,to_id,relation,weight,update_at,weight_updated_at,source_message_id)
@@ -106,6 +110,9 @@ func TestExportCLI(t *testing.T) {
 	}
 	if len(graph.Nodes) != 3 || graph.Nodes[2].Entity != "孤立</script><script>alert(1)</script>" || len(graph.Nodes[0].Aliases) != 1 || graph.Nodes[0].Aliases[0] != "林" || len(graph.Edges) != 2 {
 		t.Fatalf("unexpected graph: %+v", graph)
+	}
+	if graph.Nodes[1].Entity != "Go{{.}}" {
+		t.Fatal("placeholder in node text was replaced")
 	}
 	e := graph.Edges[0]
 	if e.ID != "9" || e.From != "1" || e.To != "2" || e.Relation != "使用" || e.Weight != 0.75 || e.UpdatedAt != 101 || e.WeightUpdatedAt != 102 {
