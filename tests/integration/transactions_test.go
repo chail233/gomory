@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"gomory/internal/graph"
-	"gomory/internal/memory"
+	"github.com/chail233/gomory/internal/graph"
+	"github.com/chail233/gomory/internal/memory"
 )
 
 func TestActionRollbackAndNoOp(t *testing.T) {

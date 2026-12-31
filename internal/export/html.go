@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gomory/internal/storage/sqlite"
+	"github.com/chail233/gomory/internal/storage/sqlite"
 )
 
 //go:embed graph.html graph.js motion.js graph.css echarts

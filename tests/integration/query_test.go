@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"gomory/internal/api"
-	"gomory/internal/memory"
+	"github.com/chail233/gomory/internal/api"
+	"github.com/chail233/gomory/internal/memory"
 )
 
 func TestQueryEdgeWeights(t *testing.T) {

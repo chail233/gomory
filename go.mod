@@ -1,4 +1,4 @@
-module gomory
+module github.com/chail233/gomory
 
 go 1.27
 

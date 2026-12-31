@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"gomory/internal/api"
+	"github.com/chail233/gomory/internal/api"
 )
 
 func TestMergeOnly(t *testing.T) {

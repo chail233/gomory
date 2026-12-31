@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"gomory/internal/api"
-	"gomory/internal/export"
+	"github.com/chail233/gomory/internal/api"
+	"github.com/chail233/gomory/internal/export"
 )
 
 func main() {

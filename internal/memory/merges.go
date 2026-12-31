@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"gomory/internal/graph"
+	"github.com/chail233/gomory/internal/graph"
 )
 
 type EntityMerge struct {

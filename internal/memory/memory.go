@@ -6,7 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 
-	"gomory/internal/graph"
+	"github.com/chail233/gomory/internal/graph"
 )
 
 type Memory struct {

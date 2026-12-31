@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"gomory/internal/graph"
+	"github.com/chail233/gomory/internal/graph"
 )
 
 var entityTypes = []struct {

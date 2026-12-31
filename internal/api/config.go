@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"gomory/internal/graph"
+	"github.com/chail233/gomory/internal/graph"
 )
 
 const (

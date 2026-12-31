@@ -91,21 +91,53 @@ POST /query
 
 ### 在 Go 里调用
 
-也可以在模块内直接调用 `gomory/internal/api`。
+从 v1.3.0 起，Go 1.27 项目可以直接导入 Gomory，无需启动 HTTP 服务。在调用方的模块目录中执行安装命令。
+
+```sh
+go get github.com/chail233/gomory@v1.3.0
+```
+
+使用本地源码时，也可以在调用方的 `go.mod` 中添加以下两行，将路径替换为 Gomory 仓库根目录。
 
 ```go
-ctx := context.Background()
-service := api.NewGomoryService()
-if err := service.Start(ctx); err != nil {
-    log.Fatalf("Gomory startup failed (%T)", err)
-}
-defer service.Close()
-
-if err := service.Push(ctx, "小林使用 Go 编写服务。"); err != nil {
-    log.Fatalf("Push failed (%T)", err)
-}
-result, err := service.Query(ctx, `[{"subject":"小林","relation":"使用"}]`)
+require github.com/chail233/gomory v0.0.0
+replace github.com/chail233/gomory => ../gomory
 ```
+
+添加导入后运行 `go mod tidy`。`gomory.New()` 创建对象，`Start(ctx)` 使用当前工作目录的 `config.json` 和 `gomory.db`。要指定路径，可以改用 `StartWithPaths(ctx, configPath, dataDir)`。
+
+```go
+import (
+    "context"
+    "fmt"
+
+    "github.com/chail233/gomory"
+)
+
+func example(ctx context.Context) error {
+    g := gomory.New()
+    if err := g.Start(ctx); err != nil {
+        return err
+    }
+    defer g.Close()
+
+    if err := g.Push(ctx, "小林使用 Go 编写服务。"); err != nil {
+        return err
+    }
+    result, err := g.Query(ctx, `[{"subject":"小林","relation":"使用"}]`)
+    if err != nil {
+        return err
+    }
+    for _, m := range result.Memories {
+        fmt.Println(m.Subject, m.Relation, m.Object)
+    }
+    return nil
+}
+```
+
+已有模型客户端时，实现 `gomory.Completer` 的方法 `CompleteMessages(context.Context, []gomory.Message) (string, error)`，按提示返回模型生成的 JSON 文本。将上例中的 `g.Start(ctx)` 换成 `g.StartWithModel(ctx, "./data", model)`。该方式跳过 `config.json`，使用默认记忆参数，**包括启动时自动遗忘**。并发写入时模型须支持并发调用。
+
+同一数据目录建议复用一个实例。需要同时提供 HTTP 接口时，可以将 `g.Handler()` 挂到自己的 HTTP 服务器。
 
 ### 上游部署与更新
 

@@ -5,7 +5,7 @@ import (
 	"log"
 	"time"
 
-	"gomory/internal/memory"
+	"github.com/chail233/gomory/internal/memory"
 )
 
 func (g *Gomory) startForgetting(ctx context.Context) {

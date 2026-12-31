@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"gomory/internal/graph"
-	"gomory/internal/storage/sqlite"
+	"github.com/chail233/gomory/internal/graph"
+	"github.com/chail233/gomory/internal/storage/sqlite"
 )
 
 type StoredEdge struct {

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"gomory/internal/api"
-	"gomory/internal/llm/openai"
+	"github.com/chail233/gomory/internal/api"
+	"github.com/chail233/gomory/internal/llm/openai"
 )
 
 type concurrentModel struct {

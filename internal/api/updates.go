@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"gomory/internal/graph"
-	"gomory/internal/llm"
-	"gomory/internal/llm/openai"
-	"gomory/internal/memory"
+	"github.com/chail233/gomory/internal/graph"
+	"github.com/chail233/gomory/internal/llm"
+	"github.com/chail233/gomory/internal/llm/openai"
+	"github.com/chail233/gomory/internal/memory"
 )
 
 func (g *Gomory) planChanges(ctx context.Context, history string, newMemories []memory.Memory, types map[graph.Entity]graph.EntityType) (memory.Changes, error) {

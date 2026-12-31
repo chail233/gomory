@@ -3,10 +3,10 @@ package api
 import (
 	"sync"
 
-	"gomory/internal/graph"
-	"gomory/internal/llm"
-	"gomory/internal/memory"
-	"gomory/internal/storage/sqlite"
+	"github.com/chail233/gomory/internal/graph"
+	"github.com/chail233/gomory/internal/llm"
+	"github.com/chail233/gomory/internal/memory"
+	"github.com/chail233/gomory/internal/storage/sqlite"
 
 	_ "modernc.org/sqlite"
 )

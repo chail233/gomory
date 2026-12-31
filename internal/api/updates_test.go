@@ -3,7 +3,7 @@ package api
 import (
 	"testing"
 
-	"gomory/internal/memory"
+	"github.com/chail233/gomory/internal/memory"
 )
 
 func TestRejectInvalidActions(t *testing.T) {

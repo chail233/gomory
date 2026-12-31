@@ -1,7 +1,7 @@
 package memory
 
 import (
-	"gomory/internal/graph"
+	"github.com/chail233/gomory/internal/graph"
 	"slices"
 	"strings"
 )

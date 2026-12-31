@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"gomory/internal/memory"
+	"github.com/chail233/gomory/internal/memory"
 )
 
 func TestQueryOutputIncludesZeroWeight(t *testing.T) {

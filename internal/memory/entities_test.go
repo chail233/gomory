@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"gomory/internal/graph"
+	"github.com/chail233/gomory/internal/graph"
 )
 
 func TestEntityTypeVocabulary(t *testing.T) {

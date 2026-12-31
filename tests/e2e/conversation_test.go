@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"gomory/internal/api"
-	"gomory/internal/graph"
+	"github.com/chail233/gomory/internal/api"
+	"github.com/chail233/gomory/internal/graph"
 )
 
 const (

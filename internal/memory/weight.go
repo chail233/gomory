@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"gomory/internal/graph"
+	"github.com/chail233/gomory/internal/graph"
 )
 
 // DecayContext fixes a single evaluation time for a query batch or write transaction.

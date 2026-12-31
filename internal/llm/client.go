@@ -3,7 +3,7 @@ package llm
 import (
 	"context"
 
-	"gomory/internal/llm/openai"
+	"github.com/chail233/gomory/internal/llm/openai"
 )
 
 type Completer interface {

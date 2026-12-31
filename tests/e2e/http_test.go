@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"gomory/internal/api"
+	"github.com/chail233/gomory/internal/api"
 )
 
 type fact struct {

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"gomory/internal/graph"
+	"github.com/chail233/gomory/internal/graph"
 )
 
 type QueryOptions struct {

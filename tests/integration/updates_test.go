@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"testing"
 
-	"gomory/internal/api"
-	"gomory/internal/graph"
-	"gomory/internal/memory"
+	"github.com/chail233/gomory/internal/api"
+	"github.com/chail233/gomory/internal/graph"
+	"github.com/chail233/gomory/internal/memory"
 )
 
 func TestPushMemoryActions(t *testing.T) {

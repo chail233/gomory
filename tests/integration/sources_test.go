@@ -3,8 +3,8 @@ package integration
 import (
 	"testing"
 
-	"gomory/internal/graph"
-	"gomory/internal/memory"
+	"github.com/chail233/gomory/internal/graph"
+	"github.com/chail233/gomory/internal/memory"
 )
 
 func TestSourceCleanupOnLastReference(t *testing.T) {

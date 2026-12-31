@@ -9,12 +9,12 @@ import (
 	"slices"
 	"testing"
 
-	"gomory/internal/api"
-	"gomory/internal/graph"
-	"gomory/internal/llm"
-	"gomory/internal/llm/openai"
-	"gomory/internal/memory"
-	"gomory/internal/storage/sqlite"
+	"github.com/chail233/gomory/internal/api"
+	"github.com/chail233/gomory/internal/graph"
+	"github.com/chail233/gomory/internal/llm"
+	"github.com/chail233/gomory/internal/llm/openai"
+	"github.com/chail233/gomory/internal/memory"
+	"github.com/chail233/gomory/internal/storage/sqlite"
 )
 
 type scriptedModel struct {

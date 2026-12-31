@@ -5,17 +5,19 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
-	"gomory/internal/llm"
-	"gomory/internal/llm/openai"
-	"gomory/internal/memory"
-	"gomory/internal/storage/sqlite"
 	"log"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/chail233/gomory/internal/llm"
+	"github.com/chail233/gomory/internal/llm/openai"
+	"github.com/chail233/gomory/internal/memory"
+	"github.com/chail233/gomory/internal/storage/sqlite"
 )
 
 const DefaultDataDir = "."
@@ -29,7 +31,24 @@ func (g *Gomory) StartWithPaths(ctx context.Context, configPath, dataDir string)
 	if err != nil {
 		return err
 	}
+	client, err := openai.NewOpenAIClient(config.BaseURL, config.APIKey, config.Model)
+	if err != nil {
+		return err
+	}
+	return g.start(ctx, dataDir, config.GomoryConfig, client)
+}
 
+// StartWithModel opens dataDir/gomory.db with the default memory settings,
+// including automatic forgetting. It does not read or create config.json.
+// The caller owns the model and must support concurrent calls to it.
+func (g *Gomory) StartWithModel(ctx context.Context, dataDir string, model llm.Completer) error {
+	if model == nil {
+		return errors.New("gomory: model is required")
+	}
+	return g.start(ctx, dataDir, defaultConfig().GomoryConfig, model)
+}
+
+func (g *Gomory) start(ctx context.Context, dataDir string, config GomoryConfig, client llm.Completer) error {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}
@@ -45,18 +64,11 @@ func (g *Gomory) StartWithPaths(ctx context.Context, configPath, dataDir string)
 	}
 	db.SetMaxOpenConns(1)
 	store := sqlite.NewStore(db)
-	err = store.Init(ctx)
-	if err != nil {
+	if err := store.Init(ctx); err != nil {
 		db.Close()
 		return err
 	}
-
-	llmClient, err := openai.NewOpenAIClient(config.BaseURL, config.APIKey, config.Model)
-	if err != nil {
-		db.Close()
-		return err
-	}
-	return g.StartWith(ctx, config.GomoryConfig, store, llmClient)
+	return g.StartWith(ctx, config, store, client)
 }
 
 // StartWith takes ownership of an initialized store and uses the supplied model.

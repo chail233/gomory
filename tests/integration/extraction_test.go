@@ -4,7 +4,7 @@ import (
 	"encoding/json/v2"
 	"testing"
 
-	"gomory/internal/api"
+	"github.com/chail233/gomory/internal/api"
 )
 
 func TestTypedExtraction(t *testing.T) {

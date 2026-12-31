@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"gomory/internal/api"
-	"gomory/internal/llm"
+	"github.com/chail233/gomory/internal/api"
+	"github.com/chail233/gomory/internal/llm"
 )
 
 func offlineModel(t *testing.T) api.Config {

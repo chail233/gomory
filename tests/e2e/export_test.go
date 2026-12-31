@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"gomory/internal/storage/sqlite"
+	"github.com/chail233/gomory/internal/storage/sqlite"
 
 	_ "modernc.org/sqlite"
 )

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"gomory/internal/storage/sqlite"
+	"github.com/chail233/gomory/internal/storage/sqlite"
 )
 
 // ForgetWeakMemories applies the threshold before trimming the remaining edges

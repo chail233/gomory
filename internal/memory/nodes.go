@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"gomory/internal/graph"
+	"github.com/chail233/gomory/internal/graph"
 )
 
 type nodeQuerier interface {
