@@ -98,13 +98,21 @@ go run ./cmd/gomory --port 8080 --config ./settings/gomory.json --data-dir ./dat
 
 ### 导出离线图谱
 
-在仓库根目录运行以下命令，将 `./data/gomory.db` 导出为可直接在浏览器中打开的 HTML 文件。使用编译好的程序时，将 `go run ./cmd/gomory` 换成可执行文件路径。
+从 v1.3.2 起，Go 项目可以直接调用 `gomory.ExportHTML`，无需创建实例或配置模型。第二个参数是存放 `gomory.db` 的目录，第三个参数是输出文件路径。
+
+```go
+if err := gomory.ExportHTML(ctx, "./data", "graph.html"); err != nil {
+    return err
+}
+```
+
+也可以在仓库根目录运行以下命令。使用编译好的程序时，将 `go run ./cmd/gomory` 换成可执行文件路径。
 
 ```sh
 go run ./cmd/gomory --data-dir ./data --export graph.html
 ```
 
-导出只读访问已有数据库，不调用模型、不执行迁移或自动遗忘。数据库结构版本须与程序匹配。
+两种方式都只读访问已有数据库，数据库结构版本须与程序匹配。导出不会调用模型、执行迁移或触发自动遗忘。用浏览器打开 `graph.html` 即可离线查看图谱。文件包含实体、别名和关系，不包含对话原文。
 
 ## HTTP 接口
 

@@ -24,7 +24,7 @@ Gomory 是用 Go 和 SQLite 实现的 Agent 长期记忆库。写入对话时，
 在 Go 1.27 项目的模块目录执行以下命令。
 
 ```sh
-go get github.com/chail233/gomory@v1.3.1
+go get github.com/chail233/gomory@v1.3.2
 ```
 
 把以下示例保存为 `main.go`，在 `config.json` 所在目录执行 `go run main.go`。

@@ -2,7 +2,10 @@
 package gomory
 
 import (
+	"context"
+
 	"github.com/chail233/gomory/internal/api"
+	"github.com/chail233/gomory/internal/export"
 	"github.com/chail233/gomory/internal/llm"
 	"github.com/chail233/gomory/internal/llm/openai"
 )
@@ -33,4 +36,11 @@ type Message = openai.Message
 // before using Push, Query or Handler.
 func New() *Gomory {
 	return api.NewGomoryService()
+}
+
+// ExportHTML writes a self-contained graph of dataDir/gomory.db to an .html file.
+// It reads the existing database without starting the service, running migrations
+// or triggering automatic forgetting. The graph omits source messages.
+func ExportHTML(ctx context.Context, dataDir, output string) error {
+	return export.HTML(ctx, dataDir, output)
 }

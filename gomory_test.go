@@ -1,6 +1,7 @@
 package gomory_test
 
 import (
+	"bytes"
 	"context"
 	"math"
 	"os"
@@ -20,6 +21,44 @@ func (m *testModel) CompleteMessages(_ context.Context, _ []gomory.Message) (str
 	}
 	return `{"actions":[{"action":"ADD","subject":"小林","relation":"使用","object":"Go"},
 		{"action":"ADD","subject":"小林","relation":"喜欢","object":"Go"}],"merges":[]}`, nil
+}
+
+func TestExportHTML(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	output := filepath.Join(dir, "graph.html")
+	if err := gomory.ExportHTML(ctx, dir, output); err == nil {
+		t.Fatal("exported a missing database")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "gomory.db")); !os.IsNotExist(err) {
+		t.Fatal("export created a database")
+	}
+
+	g := gomory.New()
+	if err := g.StartWithModel(ctx, dir, &testModel{}); err != nil {
+		t.Fatal(err)
+	}
+	const history = "小林喜欢用 Go。"
+	pushErr := g.Push(ctx, history)
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if pushErr != nil {
+		t.Fatal(pushErr)
+	}
+	if err := gomory.ExportHTML(ctx, dir, output); err != nil {
+		t.Fatal(err)
+	}
+	page, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(page, []byte(`"entity":"小林"`)) || !bytes.Contains(page, []byte(`"relation":"使用"`)) {
+		t.Fatal("missing graph data")
+	}
+	if bytes.Contains(page, []byte(history)) {
+		t.Fatal("export included the original conversation")
+	}
 }
 
 func TestProgrammaticConfig(t *testing.T) {
