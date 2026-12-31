@@ -10,9 +10,44 @@
 | --- | --- |
 | `g.Start(ctx)` | 当前工作目录下的 `config.json` 和 `gomory.db` |
 | `g.StartWithPaths(ctx, configPath, dataDir)` | 指定配置文件和存放 `gomory.db` 的目录 |
+| `g.StartWithConfig(ctx, dataDir, config)` | 内置模型客户端，使用 `gomory.Config` |
 | `g.StartWithModel(ctx, dataDir, model)` | 注入模型，使用默认记忆参数，跳过配置文件 |
+| `g.StartWithModelAndConfig(ctx, dataDir, model, cfg)` | 注入模型，使用 `gomory.GomoryConfig` |
 
 需要同时提供 HTTP 接口时，可以将 `g.Handler()` 挂到自己的 HTTP 服务器。建议由同一个实例负责同一数据库的写入和清理。
+
+### 直接传入配置
+
+从 v1.3.1 起，内置客户端和自定义模型都可以直接接收配置结构体，无需读写 `config.json`。
+
+先用 `gomory.DefaultGomoryConfig()` 取得与文件配置一致的[默认记忆参数](#配置参数)，再按需修改。使用自定义模型时，将配置和模型一起传入。
+
+```go
+cfg := gomory.DefaultGomoryConfig()
+cfg.TopK = 5
+cfg.ForgettingEnabled = false
+
+g := gomory.New()
+if err := g.StartWithModelAndConfig(ctx, "./data", model, cfg); err != nil {
+    return err
+}
+defer g.Close()
+```
+
+使用内置客户端时，将上例的启动调用换成以下代码，复用同一份 `cfg`。
+
+```go
+if err := g.StartWithConfig(ctx, "./data", gomory.Config{
+    BaseURL:      baseURL,
+    APIKey:       apiKey,
+    Model:        modelName,
+    GomoryConfig: cfg,
+}); err != nil {
+    return err
+}
+```
+
+配置在启动时按值复制。直接写 `gomory.GomoryConfig{}` 时，只有 `TopK`、`HalfLifeDays` 和 `ForgettingIntervalHours` 为零时会补入默认值。其余字段保留传入的值，因此空结构体会关闭增强、衰减和自动遗忘。
 
 ### 自定义模型
 
@@ -24,7 +59,7 @@ CompleteMessages(ctx context.Context, messages []gomory.Message) (string, error)
 
 按顺序传递消息的 `Role` 和 `Content`，返回模型按提示生成的 JSON 文本。并发写入时，客户端须支持并发调用。[外部调用测试](../gomory_test.go)提供了一个模拟模型示例。
 
-**注意**　`StartWithModel` 不读取 `config.json`，即使文件中关闭了自动遗忘，该入口仍会在启动时和之后每隔 24 小时执行默认清理。
+`StartWithModel` 仍使用默认参数，启动时和之后每隔 24 小时执行自动遗忘。如需关闭，请用 `StartWithModelAndConfig` 并设置 `cfg.ForgettingEnabled = false`。
 
 ## 配置参数
 

@@ -2,7 +2,9 @@ package gomory_test
 
 import (
 	"context"
+	"math"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/chail233/gomory"
@@ -14,9 +16,81 @@ func (m *testModel) CompleteMessages(_ context.Context, _ []gomory.Message) (str
 	m.calls++
 	if m.calls == 1 {
 		return `{"entities":[{"id":1,"name":"小林","type":"Person"},{"id":2,"name":"Go","type":"Technology"}],
-			"memories":[{"subject":1,"relation":"使用","object":2}]}`, nil
+			"memories":[{"subject":1,"relation":"使用","object":2},{"subject":1,"relation":"喜欢","object":2}]}`, nil
 	}
-	return `{"actions":[{"action":"ADD","subject":"小林","relation":"使用","object":"Go"}],"merges":[]}`, nil
+	return `{"actions":[{"action":"ADD","subject":"小林","relation":"使用","object":"Go"},
+		{"action":"ADD","subject":"小林","relation":"喜欢","object":"Go"}],"merges":[]}`, nil
+}
+
+func TestProgrammaticConfig(t *testing.T) {
+	t.Chdir(t.TempDir())
+	ctx := t.Context()
+	g := gomory.New()
+	defer g.Close()
+	var cfg gomory.GomoryConfig = gomory.DefaultGomoryConfig()
+	cfg.TopK = 1
+	cfg.ForgettingEnabled = false
+	cfg.MaxMemories = 1
+	if err := g.StartWithModelAndConfig(ctx, "data", &testModel{}, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Push(ctx, "小林喜欢用 Go。"); err != nil {
+		t.Fatal(err)
+	}
+	checkCount := func(want int) {
+		t.Helper()
+		result, err := g.Query(ctx, `[{"subject":"小林"}]`)
+		if err != nil || len(result.Memories) != want {
+			t.Fatalf("got %d memories, want %d, err %v", len(result.Memories), want, err)
+		}
+	}
+	cfg.TopK = 2
+	checkCount(1) // Changing the caller's copy must not affect the running instance.
+	if err := g.StartWithConfig(ctx, "data", gomory.Config{
+		BaseURL: "http://localhost/v1", APIKey: "test", Model: "test", GomoryConfig: cfg,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checkCount(2) // Disabled forgetting must preserve both facts despite MaxMemories.
+	cfg.ForgettingEnabled = true
+	if err := g.StartWithModelAndConfig(ctx, "data", &testModel{}, cfg); err != nil {
+		t.Fatal(err)
+	}
+	checkCount(1) // Startup cleanup now applies the limit.
+	if _, err := os.Stat("config.json"); !os.IsNotExist(err) {
+		t.Fatal("programmatic startup created config.json")
+	}
+}
+
+func TestInvalidProgrammaticConfig(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	g := gomory.New()
+	defer g.Close()
+	ctx := t.Context()
+	cfg := gomory.DefaultGomoryConfig()
+	if err := g.StartWithModelAndConfig(ctx, dir, nil, cfg); err == nil {
+		t.Fatal("accepted nil model")
+	}
+	if err := g.StartWithConfig(ctx, dir, gomory.Config{GomoryConfig: cfg}); err == nil {
+		t.Fatal("accepted missing credentials")
+	}
+	for _, change := range []func(*gomory.GomoryConfig){
+		func(c *gomory.GomoryConfig) { c.TopK = -1 },
+		func(c *gomory.GomoryConfig) { c.ReinforcementRate = math.NaN() },
+		func(c *gomory.GomoryConfig) { c.HalfLifeDays = math.Inf(1) },
+		func(c *gomory.GomoryConfig) { c.ForgettingThreshold = math.NaN() },
+		func(c *gomory.GomoryConfig) { c.ForgettingIntervalHours = math.NaN() },
+		func(c *gomory.GomoryConfig) { c.MaxMemories = -1 },
+	} {
+		bad := cfg
+		change(&bad)
+		if err := g.StartWithModelAndConfig(ctx, dir, &testModel{}, bad); err == nil {
+			t.Errorf("accepted invalid settings %+v", bad)
+		}
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("invalid config should be rejected before creating the data directory")
+	}
 }
 
 func TestStartWithModel(t *testing.T) {

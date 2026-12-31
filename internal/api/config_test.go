@@ -10,6 +10,19 @@ import (
 
 const configBase = `{"base_url":"http://localhost","api_key":"test","model":"test"`
 
+func TestStructConfigZeroValues(t *testing.T) {
+	g := NewGomoryService()
+	cfg := Config{BaseURL: "http://localhost", APIKey: "test", Model: "test"}
+	if err := g.StartWithConfig(t.Context(), t.TempDir(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	want := GomoryConfig{TopK: 10, HalfLifeDays: 30, ForgettingIntervalHours: 24}
+	if g.config != want {
+		t.Fatalf("got %+v, want %+v", g.config, want)
+	}
+}
+
 func TestConfigTemplate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	if _, err := loadConfig(path); !errors.Is(err, ErrConfigCreated) {

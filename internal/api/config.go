@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -43,8 +44,9 @@ type GomoryConfig struct {
 	MaxMemories             int     `json:"max_memories"`
 }
 
-func defaultConfig() Config {
-	return Config{
+// DefaultGomoryConfig returns the memory defaults used for file-based startup.
+func DefaultGomoryConfig() GomoryConfig {
+	return GomoryConfig{
 		TopK:                    DefaultTopK,
 		ReinforcementRate:       DefaultReinforcementRate,
 		DecayEnabled:            true,
@@ -64,7 +66,7 @@ func (c GomoryConfig) halfLifeSeconds() float64 {
 
 func (c GomoryConfig) forgettingInterval() time.Duration {
 	ns := c.ForgettingIntervalHours * float64(time.Hour)
-	if ns < 1 || ns >= 1<<63 {
+	if math.IsNaN(ns) || ns < 1 || ns >= 1<<63 {
 		return 0
 	}
 	return time.Duration(ns)
@@ -88,7 +90,7 @@ func loadConfig(configPath string) (Config, error) {
 		return Config{}, err
 	}
 
-	config := defaultConfig()
+	config := Config{GomoryConfig: DefaultGomoryConfig()}
 	if err := json.Unmarshal(configByte, &config); err != nil {
 		return Config{}, err
 	}
@@ -101,29 +103,33 @@ func loadConfig(configPath string) (Config, error) {
 	if config.Model == "" {
 		return config, errors.New("config: model is required")
 	}
-	if config.TopK <= 0 {
-		return config, errors.New("config: top_k must be a positive integer")
+	return config, config.GomoryConfig.validate()
+}
+
+func (c GomoryConfig) validate() error {
+	if c.TopK <= 0 {
+		return errors.New("config: top_k must be a positive integer")
 	}
-	if config.ReinforcementRate < 0 || config.ReinforcementRate > 1 {
-		return config, errors.New("config: reinforcement_rate must be between 0 and 1")
+	if math.IsNaN(c.ReinforcementRate) || c.ReinforcementRate < 0 || c.ReinforcementRate > 1 {
+		return errors.New("config: reinforcement_rate must be between 0 and 1")
 	}
-	if config.HalfLifeDays <= 0 {
-		return config, errors.New("config: half_life_days must be positive")
+	if math.IsNaN(c.HalfLifeDays) || c.HalfLifeDays <= 0 || math.IsInf(c.HalfLifeDays*86400, 0) {
+		return errors.New("config: half_life_days must be positive and finite in seconds")
 	}
-	if config.ForgettingThreshold < 0 || config.ForgettingThreshold >= graph.DefaultWeight {
-		return config, errors.New("config: forgetting_threshold must be in [0, 0.5)")
+	if math.IsNaN(c.ForgettingThreshold) || c.ForgettingThreshold < 0 || c.ForgettingThreshold >= graph.DefaultWeight {
+		return errors.New("config: forgetting_threshold must be in [0, 0.5)")
 	}
-	if config.forgettingInterval() == 0 {
-		return config, errors.New("config: forgetting_interval_hours must be a positive, representable duration")
+	if c.forgettingInterval() == 0 {
+		return errors.New("config: forgetting_interval_hours must be a positive, representable duration")
 	}
-	if config.MaxMemories < 0 {
-		return config, errors.New("config: max_memories must be a non-negative integer")
+	if c.MaxMemories < 0 {
+		return errors.New("config: max_memories must be a non-negative integer")
 	}
-	return config, nil
+	return nil
 }
 
 func createEmptyConfig(configPath string) error {
-	configByte, err := json.Marshal(defaultConfig(), jsontext.WithIndent("  "))
+	configByte, err := json.Marshal(Config{GomoryConfig: DefaultGomoryConfig()}, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}

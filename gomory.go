@@ -10,14 +10,27 @@ import (
 // Gomory stores and retrieves memories. Close it after use.
 type Gomory = api.Gomory
 
-// Completer is the model interface accepted by StartWithModel.
+// GomoryConfig controls recall, reinforcement, decay and automatic forgetting.
+// Start with DefaultGomoryConfig to override only selected settings.
+type GomoryConfig = api.GomoryConfig
+
+// Config combines the built-in client's BaseURL, APIKey and Model with GomoryConfig.
+type Config = api.Config
+
+// DefaultGomoryConfig returns a fresh set of memory settings, including
+// automatic forgetting on startup and every 24 hours.
+func DefaultGomoryConfig() GomoryConfig {
+	return api.DefaultGomoryConfig()
+}
+
+// Completer is the model interface accepted by StartWithModel and StartWithModelAndConfig.
 type Completer = llm.Completer
 
 // Message contains the role and text of a message sent to a Completer.
 type Message = openai.Message
 
-// New creates an unstarted service. Call Start, StartWithPaths or
-// StartWithModel before using Push, Query or Handler.
+// New creates an unstarted service. Call Start or a StartWith... method
+// before using Push, Query or Handler.
 func New() *Gomory {
 	return api.NewGomoryService()
 }

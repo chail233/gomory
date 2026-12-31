@@ -6,7 +6,7 @@ Gomory 是用 Go 和 SQLite 实现的 Agent 长期记忆库。写入对话时，
 
 ## 准备配置
 
-在程序的工作目录创建 `config.json`，填入兼容 OpenAI Chat Completions 的服务地址、密钥和模型名。已有模型客户端的 Go 项目可以[跳过配置文件](docs/usage.md#自定义模型)。
+在程序的工作目录创建 `config.json`，填入兼容 OpenAI Chat Completions 的服务地址、密钥和模型名。Go 项目也可以[直接传入配置结构体](docs/usage.md#直接传入配置)，支持内置和自定义模型。
 
 ```json
 {
@@ -24,7 +24,7 @@ Gomory 是用 Go 和 SQLite 实现的 Agent 长期记忆库。写入对话时，
 在 Go 1.27 项目的模块目录执行以下命令。
 
 ```sh
-go get github.com/chail233/gomory@v1.3.0
+go get github.com/chail233/gomory@v1.3.1
 ```
 
 把以下示例保存为 `main.go`，在 `config.json` 所在目录执行 `go run main.go`。

@@ -31,24 +31,39 @@ func (g *Gomory) StartWithPaths(ctx context.Context, configPath, dataDir string)
 	if err != nil {
 		return err
 	}
+	return g.StartWithConfig(ctx, dataDir, config)
+}
+
+// StartWithConfig uses the built-in model client without reading or creating config.json.
+func (g *Gomory) StartWithConfig(ctx context.Context, dataDir string, config Config) error {
 	client, err := openai.NewOpenAIClient(config.BaseURL, config.APIKey, config.Model)
 	if err != nil {
 		return err
 	}
-	return g.start(ctx, dataDir, config.GomoryConfig, client)
+	return g.StartWithModelAndConfig(ctx, dataDir, client, config.GomoryConfig)
 }
 
 // StartWithModel opens dataDir/gomory.db with the default memory settings,
 // including automatic forgetting. It does not read or create config.json.
 // The caller owns the model and must support concurrent calls to it.
 func (g *Gomory) StartWithModel(ctx context.Context, dataDir string, model llm.Completer) error {
+	return g.StartWithModelAndConfig(ctx, dataDir, model, DefaultGomoryConfig())
+}
+
+// StartWithModelAndConfig opens dataDir/gomory.db with a caller-owned model
+// and a copy of config. It does not read or create config.json.
+// Zero TopK, HalfLifeDays and ForgettingIntervalHours use their defaults.
+// All other values, including false and zero, are used as supplied.
+func (g *Gomory) StartWithModelAndConfig(ctx context.Context, dataDir string, model llm.Completer, config GomoryConfig) error {
 	if model == nil {
 		return errors.New("gomory: model is required")
 	}
-	return g.start(ctx, dataDir, defaultConfig().GomoryConfig, model)
-}
-
-func (g *Gomory) start(ctx context.Context, dataDir string, config GomoryConfig, client llm.Completer) error {
+	config.TopK = cmp.Or(config.TopK, DefaultTopK)
+	config.HalfLifeDays = cmp.Or(config.HalfLifeDays, DefaultHalfLifeDays)
+	config.ForgettingIntervalHours = cmp.Or(config.ForgettingIntervalHours, DefaultForgettingIntervalHours)
+	if err := config.validate(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}
@@ -68,7 +83,7 @@ func (g *Gomory) start(ctx context.Context, dataDir string, config GomoryConfig,
 		db.Close()
 		return err
 	}
-	return g.StartWith(ctx, config, store, client)
+	return g.StartWith(ctx, config, store, model)
 }
 
 // StartWith takes ownership of an initialized store and uses the supplied model.
