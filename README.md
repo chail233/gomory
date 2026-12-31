@@ -1,233 +1,99 @@
 # Gomory
 
-Gomory 是一个可在本机部署的轻量级 Agent 长期记忆引擎。它用 Go 和 SQLite 将对话中的事实存成「主语 → 关系 → 宾语」的有向边。每条记忆都有强度和对应的对话原文，调用方可以追溯事实来源。
+Gomory 是用 Go 和 SQLite 实现的 Agent 长期记忆库。写入对话时，模型从原文中提取事实，例如「小林 → 使用 → Go」。查询时，Gomory 直接从本地数据库返回相关记忆和对话原文，无需调用模型。
 
-写入时，语言模型负责抽取事实、判断哪些记忆需要更新或合并，Go 校验变更计划并在事务中执行。再次确认的事实会得到增强，长期未确认的记忆会随时间衰减。查询时，Gomory 直接按结构化条件检索图谱，返回当前强度最高的记忆及原文，无需调用模型。
+[作为 Go 库使用](#作为-go-库使用) · [运行 HTTP 服务](#运行-http-服务) · [查询规则](#查询规则) · [配置与部署](docs/usage.md) · [记忆机制](docs/memory.md)
 
-Gomory 已支持从写入、召回到自动遗忘的完整流程，适合接入个人 Agent 验证实际使用效果。接入前建议先了解[自动遗忘](#自动遗忘)的删除规则。
+## 准备配置
 
-## 使用方法
-
-直接使用编译好的程序请参见[上游部署与更新](#上游部署与更新)。从源码运行需要 Go 1.27（见 [go.mod](go.mod)）。在仓库根目录执行：
-
-```sh
-go run ./cmd/gomory
-```
-
-启动时可以分别指定端口、配置文件和数据目录。
-
-```sh
-go run ./cmd/gomory --port 8080 --config ./settings/gomory.json --data-dir ./data/gomory
-```
-
-| 参数 | 默认值 | 用途 |
-| --- | --- | --- |
-| `--port` | `2333` | 本机 HTTP 端口，范围为 1–65535 |
-| `--config` | `./config.json` | JSON 配置文件路径 |
-| `--data-dir` 或 `--data` | `.` | 存放 `gomory.db` 的目录，缺失时自动创建 |
-| `--export` | 不导出 | 用 `--export graph.html` 导出可离线查看的交互式知识图谱后退出 |
-
-### 服务配置
-
-相对路径以启动时的工作目录为准。指定数据目录不会改变配置文件位置。配置文件不存在时，程序会创建父目录和配置模板，然后退出。填好以下字段后用相同参数再次启动即可。
-
-| 字段 | 填写内容 |
-| --- | --- |
-| `base_url` | 兼容 OpenAI Chat Completions 的 API 基础地址 |
-| `api_key` | 该服务的 API Key |
-| `model` | 模型名称 |
-| `top_k` | 每组查询条件最多返回的记忆数，必须为正整数，省略时默认为 10。修改后重启生效 |
-| `reinforcement_rate` | 每次增强时补足剩余权重的比例，范围为 0 到 1，默认 0.1。设为 0 关闭增强，设为 1 一次增强到 1，修改后重启生效 |
-| `decay_enabled` | 是否按现实时间衰减记忆，默认 `true`。修改后重启生效 |
-| `half_life_days` | 所有记忆共用的半衰期，单位为天，默认 30。必须大于 0，支持小数，例如 0.5 表示 12 小时。修改后重启生效 |
-| `forgetting_enabled` | 自动遗忘，默认 `true`。关闭记忆衰减也会暂停自动遗忘 |
-| `forgetting_threshold` | 实际权重严格低于此值的记忆会在清理时删除。默认 0.05，范围为 [0, 0.5)，设为 0 仅关闭按阈值清理 |
-| `max_memories` | 每轮遗忘后全库最多保留的记忆条数，每条边计一条。必须为非负整数，省略或设为 0 表示不限量 |
-| `forgetting_interval_hours` | 启动时清理一次，此后每隔指定小时数清理一次。默认 24，必须为正数，支持小数 |
-
-**自动遗忘默认开启，旧配置省略这些字段时也会生效。** 清理会永久删除弱记忆及失去最后一条引用的对话原文。要保留全部记忆，请在启动前设置 `"forgetting_enabled": false`。修改配置后重启生效。
-
-服务仅监听本机，默认地址为 `127.0.0.1:2333`，提供两个接口。
-
-| 接口 | 请求体 | 响应 |
-| --- | --- | --- |
-| `POST /push` | 原始对话文本 | `Data pushed successfully` |
-| `POST /query` | JSON 数组，每个元素是一组查询条件 | JSON，包含 `memories` 和 `messages` |
-
-查询条件里填的字段决定查询行为。
-
-| 提供的字段 | 查询行为 |
-| --- | --- |
-| `subject` | 该实体的出边 |
-| `object` | 该实体的入边 |
-| `subject` + `relation` | 按主语和关系找宾语 |
-| `object` + `relation` | 按宾语和关系找主语 |
-| `subject` + `object` | 从主语指向宾语的关系 |
-
-每组条件独立选取权重最高的前 `top_k` 条记忆。权重相同时优先返回最近更新的记忆，更新时间也相同时按边 ID 降序排列。批量查询按请求中的条件顺序拼接结果。例如，配置 `"top_k": 5` 后，一次请求包含两组条件时最多返回 10 条记忆。查询请求无需传入 `top_k`。
-
-`relation` 用 [关系词表](internal/memory/relations.go) 里的原词，实体名支持规范名和别名。空条件、只给关系、三个字段给全，以及关系不在词表里的条件会被跳过。
-
-```
-POST /push
-小林使用 Go 编写服务。
-
-POST /query
-[{"subject":"小林","relation":"使用"}]
-```
-
-查询结果里，`weight` 是查询时的实际记忆强度，范围为 0 到 1，新记忆的初始值为 0.5。`time` 是事实内容的更新时间。每条记忆通过 `SourceMessageID` 对应 `messages` 中的 `id`，同一条原文只返回一次。
+在程序的工作目录创建 `config.json`，填入兼容 OpenAI Chat Completions 的服务地址、密钥和模型名。已有模型客户端的 Go 项目可以[跳过配置文件](docs/usage.md#自定义模型)。
 
 ```json
 {
-  "memories": [
-    {"subject": "小林", "relation": "使用", "object": "Go", "weight": 0.5, "SourceMessageID": 1, "time": 1780000000}
-  ],
-  "messages": [
-    {"id": 1, "content": "小林使用 Go 编写服务。"}
-  ]
+  "base_url": "https://example.com/v1",
+  "api_key": "YOUR_API_KEY",
+  "model": "YOUR_MODEL",
+  "forgetting_enabled": false
 }
 ```
 
-### 在 Go 里调用
+> **自动遗忘默认开启。** 启动时及之后每隔 24 小时，Gomory 会永久删除弱记忆及不再被引用的原文。上例关闭了[自动遗忘](docs/memory.md#自动遗忘)，方便试用。
 
-从 v1.3.0 起，Go 1.27 项目可以直接导入 Gomory，无需启动 HTTP 服务。在调用方的模块目录中执行安装命令。
+## 作为 Go 库使用
+
+在 Go 1.27 项目的模块目录执行以下命令。
 
 ```sh
 go get github.com/chail233/gomory@v1.3.0
 ```
 
-使用本地源码时，也可以在调用方的 `go.mod` 中添加以下两行，将路径替换为 Gomory 仓库根目录。
+把以下示例保存为 `main.go`，在 `config.json` 所在目录执行 `go run main.go`。
 
 ```go
-require github.com/chail233/gomory v0.0.0
-replace github.com/chail233/gomory => ../gomory
-```
+package main
 
-添加导入后运行 `go mod tidy`。`gomory.New()` 创建对象，`Start(ctx)` 使用当前工作目录的 `config.json` 和 `gomory.db`。要指定路径，可以改用 `StartWithPaths(ctx, configPath, dataDir)`。
-
-```go
 import (
-    "context"
-    "fmt"
+	"context"
+	"fmt"
+	"log"
 
-    "github.com/chail233/gomory"
+	"github.com/chail233/gomory"
 )
 
-func example(ctx context.Context) error {
-    g := gomory.New()
-    if err := g.Start(ctx); err != nil {
-        return err
-    }
-    defer g.Close()
+func main() {
+	ctx := context.Background()
+	g := gomory.New()
+	if err := g.Start(ctx); err != nil {
+		log.Fatal(err)
+	}
+	defer g.Close()
 
-    if err := g.Push(ctx, "小林使用 Go 编写服务。"); err != nil {
-        return err
-    }
-    result, err := g.Query(ctx, `[{"subject":"小林","relation":"使用"}]`)
-    if err != nil {
-        return err
-    }
-    for _, m := range result.Memories {
-        fmt.Println(m.Subject, m.Relation, m.Object)
-    }
-    return nil
+	if err := g.Push(ctx, "小林使用 Go 编写服务。"); err != nil {
+		log.Print(err)
+		return
+	}
+	result, err := g.Query(ctx, `[{"subject":"小林","relation":"使用"}]`)
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	for _, m := range result.Memories {
+		fmt.Println(m.Subject, m.Relation, m.Object)
+	}
 }
 ```
 
-已有模型客户端时，实现 `gomory.Completer` 的方法 `CompleteMessages(context.Context, []gomory.Message) (string, error)`，按提示返回模型生成的 JSON 文本。将上例中的 `g.Start(ctx)` 换成 `g.StartWithModel(ctx, "./data", model)`。该方式跳过 `config.json`，使用默认记忆参数，**包括启动时自动遗忘**。并发写入时模型须支持并发调用。
+`Start` 默认使用当前目录的 `config.json` 和 `gomory.db`。同一数据库建议复用一个实例。指定路径、注入模型或复用 `g.Handler()` 见 [Go 接入](docs/usage.md#go-接入)。
 
-同一数据目录建议复用一个实例。需要同时提供 HTTP 接口时，可以将 `g.Handler()` 挂到自己的 HTTP 服务器。
+## 运行 HTTP 服务
 
-### 上游部署与更新
+从[最新正式版](https://github.com/chail233/gomory/releases/latest)下载 Linux 或 Windows 可执行文件，在配置文件所在目录启动。也可以在仓库根目录运行 `go run ./cmd/gomory`。
 
-上游应用可以把 Gomory 作为本机子进程管理，部署时无需安装 Go 或 SQLite。
+服务默认监听 `127.0.0.1:2333`。在另一个终端写入一段对话，再查询小林使用的技术。
 
-1. 从[最新正式版](https://github.com/chail233/gomory/releases/latest)下载 `gomory-linux-amd64` 或 `gomory-windows-amd64.exe`，用同一版本的 `SHA256SUMS` 核对文件。Linux 下执行 `chmod +x gomory-linux-amd64`。
-2. 将程序放在上游应用的 `bin/` 目录，按上表准备配置文件。启动子进程时，建议通过 `--config` 和 `--data-dir` 传入绝对路径。接入已有数据库时，指定原 `gomory.db` 所在目录。
-3. 向 `http://127.0.0.1:<端口>/query` 发送请求体为 `[]` 的 POST 请求，收到 HTTP 200 后再转发业务请求。上游退出时一并停止子进程。
+```sh
+curl --data-binary '小林使用 Go 编写服务。' http://127.0.0.1:2333/push
+curl --json '[{"subject":"小林","relation":"使用"}]' http://127.0.0.1:2333/query
+```
 
-上游可从[最新正式版 API](https://api.github.com/repos/chail233/gomory/releases/latest) 读取 `tag_name`，与本地记录的版本比较。发现新版本时，先下载并校验对应平台的文件，再暂停新请求，等在途请求完成后停止旧进程。
+## 查询规则
 
-保留旧程序并备份配置文件，替换可执行文件后沿用原启动参数和工作目录。Gomory 在启动 HTTP 服务前检查数据库版本，需要升级时自动备份。就绪检查通过后，记录新版本并恢复请求。
+`g.Query` 和 `POST /query` 都使用 JSON 数组。数组里的每个对象是一组条件，默认各取权重最高的 10 条记忆。
 
-### 数据库升级与恢复
-
-数据库结构版本独立于程序发布版本，保存在 SQLite 的 `PRAGMA user_version` 中。版本 1 对应四张基础表、索引和触发器。版本 2 增加边权和权重更新时间，已有记忆从迁移时刻开始衰减。空库直接初始化。已有的未标版本库会先检查当前四张表的必要字段，再备份并登记版本。版本一致时跳过备份和迁移。数据库版本高于程序支持范围时拒绝启动，不支持降级。
-
-升级前，Gomory 在数据目录的 `backups/` 下通过 `VACUUM INTO` 保存一份完整快照。文件名包含升级前的版本、UTC 时间和随机后缀，版本 0 表示未标版本。自动备份保留最近 3 份。每次升级尝试生成一份，跨多个版本也只生成一份。备份包含对话原文，请按数据库同等保护，长期存档请另存到其他目录。
-
-- 备份失败时停止启动，不执行迁移。迁移脚本和版本更新在同一事务中执行，SQL 出错或外键检查失败时整批回滚。排除故障后可直接重试。
-- 如果迁移已提交，之后因其他原因需要回退程序，请先停止所有访问该库的进程，保留当前数据目录。在新的空目录中将匹配旧程序的备份复制为 `gomory.db`，用旧程序指定该目录启动。恢复快照会回到升级前的状态，不含之后写入的记忆。
-
-开发时在 [migrations](internal/storage/sqlite/migrations) 中按顺序新增 `NNNN_说明.sql`，说明使用小写英文字母、数字和下划线。文件从 `0001` 连续编号，随二进制内嵌。已发布的脚本保持不变。事务和版本号由迁移器统一管理，脚本内不要执行事务控制语句、修改 `user_version` 或执行需要事务外运行的操作。
-
-## 运作机理
-
-### 写入
-
-`Push` 接收一段对话，分五步。
-
-1. **抽取。** 模型在 `entities` 中声明实体名称、类型和本次抽取内唯一的正整数 ID，在 `memories` 中用 ID 引用主语和宾语。Go 跳过涉及重复 ID、重复名称、缺失或非法类型、无效引用、非法关系的事实。通过别名匹配到已有节点时也会检查类型。
-2. **收集候选。** Go 查询新事实涉及实体的全部入边和出边，统一放入 `related_memories`。每条边只出现一次，并携带 `edge_id`。
-3. **决定变更。** 模型结合原文、新事实和关联记忆，一次返回边的操作 `actions` 和实体合并分组 `merges`。实体名称只能来自有效新事实或关联记忆。只有关联记忆中的边可以被替换、增强或删除。
-4. **写库。** Go 校验整份计划，在同一事务中删除或替换旧边、迁移关联边和别名、合并去重、增强已有记忆，最后新增记忆。任一步失败则整体回滚。新增和替换的记忆关联本次原文。删除、替换或合并去重使旧原文失去最后一条引用时，SQLite 会在同一事务中删除这条原文。只要还有记忆引用它，整段原文都会保留。
-5. **清理孤立节点。** 事务提交前，只检查本批删除或替换的边的原端点，以及实体合并的目标节点。此时既没有入边也没有出边的候选节点会连同别名一起删除。未涉及的历史孤立节点会保留。
-
-新节点必须有一个合法类型。当前支持 `Person`、`Organization`、`Location`、`Technology`、`Product`、`Project`、`Work`、`Activity`、`Food`、`Domain`、`Animal`、`Item`、`Occupation` 和 `Language`，定义和示例见 [实体类型表](internal/memory/entities.go)。已有类型不能被覆盖，跨类型合并会使本批变更回滚。升级前的节点保留原名称和别名，类型暂为空，后续新增、替换或合并涉及该节点并提供有效类型时再补齐。
-
-替换事实时，边权重置为 0.5，衰减重新计时。实体合并时，普通边迁移保留原权重和计时起点。如果多条边合并成相同的三元组，先计算同一时刻的实际权重，再保存最大值并重新计时。原文优先采用本次替换的证据，其次采用最新证据。同一批次先替换事实，再合并去重。
-
-例如库里已有 `小林 → 使用 → Go`，新对话抽出 `小林 → 不再使用 → Go`，模型会用后者原地更新前者。之后的查询得到「不再使用 Go」，并能追溯到这次对话。
-
-### 记忆增强
-
-如果已有 `小林 → 使用 → Go`，新对话中“小林今天又用 Go 写了一个服务”可直接印证这条记忆。模型可返回 `{"action":"REINFORCE","edge_id":45}`。仅提问“Go 性能怎么样”或命中查询都不会触发增强。
-
-增强时先算当前实际权重，再按 `新权重 = 当前权重 + reinforcement_rate × (1 − 当前权重)` 计算。保存新权重时同步更新权重时间，保留事实更新时间和原文。按默认配置，初始权重 0.5 的记忆经过 30 天衰减至 0.25，此时增强一次得到 0.325。
-
-一次 `Push` 中，同一条最终记忆最多增强一次。若涉及实体合并，先取重复边的最大权重，再增强。重复提交同一段对话属于多次 `Push`，可能多次增强。
-
-### 记忆衰减
-
-Gomory 根据现实中经过的时间计算 `实际权重 = 存储权重 × 2^(-经过天数 / half_life_days)`。经过天数从 `weight_updated_at` 起按秒换算，程序停止期间也计时。系统时钟回拨时，负的时间差按 0 处理。
-
-查询只计算实际权重，不写回数据库。关闭衰减时直接使用存储权重。重新启用后，从上次保存权重的时间算起，包含关闭期间。修改半衰期也会按新值重新计算这一整段时间。
-
-### 自动遗忘
-
-Gomory 在启动时和每次定时清理时，按同一时刻的实际权重检查所有边。
-
-1. 先删除实际权重低于 `forgetting_threshold` 的边。按默认配置，一条初始权重为 0.5 的记忆约 100 天后低于 0.05。清理前仍可查询和增强这条记忆。
-2. 如果配置了正数 `max_memories`，且剩余边数仍超过上限，从实际权重最低的边开始删除，直到剩余数量等于上限。权重相同时优先保留事实更新时间较新的边，再优先保留 ID 较大的边。
-
-例如，设置 `"max_memories": 1000` 后，若按阈值清理完还剩 1012 条记忆，本轮会再删除最弱的 12 条。两次清理之间允许暂时超过上限。关闭自动遗忘或记忆衰减时，两种清理都暂停。
-
-清理与 `Push` 的更新规划和写入互斥。每轮清理在独立事务中删除弱边、失去最后一条引用的原文，以及因此孤立的节点和别名。失败时整轮回滚，记录错误并在下一轮重试，服务继续运行。
-
-日常清理不会创建数据库升级备份。长时间停机、缩短半衰期、提高阈值或调低记忆上限都可能导致下次启动时大量删除记忆，建议提前备份。
-
-### 查询
-
-`Query` 不调用模型。SQLite 在同一个只读事务中，以同一时刻的实际权重对每组匹配的记忆排序，截取前 `top_k` 条后再查询对应的原文。写入时仍会收集全部关联记忆。
-
-### 存储
-
-| SQLite 表 | 内容 |
+| 查询条件 | 含义 |
 | --- | --- |
-| `node` | 实体名称和类型（`entity_type`） |
-| `edge` | 有方向的关系，含存储权重、权重更新时间、事实更新时间和来源消息 ID |
-| `source_message` | 写入时的原始对话 |
-| `node_alias` | 别名与规范节点的关联 |
+| `{"subject":"小林"}` | 以小林为主语的事实有哪些？ |
+| `{"object":"Go"}` | 哪些事实指向 Go？ |
+| `{"subject":"小林","relation":"使用"}` | 小林使用什么？ |
+| `{"object":"Go","relation":"使用"}` | 谁使用 Go？ |
+| `{"subject":"小林","object":"Go"}` | 从小林指向 Go 的关系有哪些？ |
 
-## 测试
+实体名支持别名，关系须使用[关系词表](internal/memory/relations.go)中的原词。其他字段组合和未知关系会被跳过。
 
-在仓库根目录运行 `go test -short ./...` 可以执行全部离线测试，无需模型配置。
+在[查询结果](docs/usage.md#查询结果)中，用 `memories` 里每条记忆的 `SourceMessageID` 匹配 `messages` 中的 `id`，即可找到对应的对话原文。
 
-| 命令 | 范围 |
-| --- | --- |
-| `go test ./internal/...` | 各包的单元测试和 SQLite 迁移测试 |
-| `go test ./tests/integration/...` | 服务、记忆图谱与 SQLite 的协作，包括并发写入、回滚和定时清理 |
-| `go test -short ./tests/e2e/...` | 使用本地模拟模型验证 HTTP 接口，并构建命令行程序验证 HTML 导出 |
+## 更多文档
 
-真实模型测试会读取仓库根目录的 `config.json` 并向配置的服务发送测试对话，可能产生费用。可用 `go test -v -count=1 -timeout 20m ./tests/e2e -run '^TestConversationEndToEnd$'` 单独运行。不加 `-short` 运行全套测试时，存在该配置文件也会触发真实模型调用。
+- [配置参数](docs/usage.md#配置参数) · [导出离线图谱](docs/usage.md#导出离线图谱) · [数据库升级与恢复](docs/usage.md#数据库升级与恢复)
+- [记忆写入、增强、衰减与自动遗忘](docs/memory.md)
+- [开发与测试](docs/usage.md#开发与测试)
